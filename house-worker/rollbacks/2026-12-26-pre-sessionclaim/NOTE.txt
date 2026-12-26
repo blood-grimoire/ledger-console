@@ -1,0 +1,7 @@
+Pre-change source of the bloodcart-house Worker, saved 2026-12-26 before
+the Major Blood session-claim build. The build's house change is minimal:
+the claim replay learns the "r" (retire) step of FORMAT A5 as amended,
+and the deployed game core (bound at deploy time from
+bloodhook-defense/dist/game.wasm) gains the bh_retire verb. Restore by
+copying these files back over house-worker/src/ (worker.js, xrpl.js)
+and house-worker/deploy.py, then redeploy.

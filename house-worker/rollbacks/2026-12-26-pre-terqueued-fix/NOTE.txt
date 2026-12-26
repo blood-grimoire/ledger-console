@@ -1,0 +1,1 @@
+deployed worker at save time: repo HEAD 1f76e93 source (deploy.py reads src/ verbatim); saved before the terQUEUED pending fix (submit treated terQUEUED as a refusal)

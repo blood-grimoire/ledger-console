@@ -1,0 +1,1 @@
+deployed worker at save time: repo HEAD 7c91a90 source (deploy.py reads src/ verbatim)

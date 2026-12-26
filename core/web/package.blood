@@ -1,0 +1,12 @@
+/// `blood-cartridge.web`: the WebAssembly surface for the SanguineOS
+/// desktop. Exports only. Zero host imports. The page writes the
+/// decrypted records into memory, calls ht_run, and reads the sheet
+/// back. The core itself is unchanged; this package only carries it.
+Package {
+    name: "blood-cartridge.web"
+    deps: [Dep { name: "blood-cartridge", source: .Path { path: ".." } }]
+    ffi: Ffi {
+        symbols: ["ht_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

@@ -1,0 +1,1268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cartridge Loader — BLOODCART/1 · Ledger Console</title>
+<!--
+  The Cartridge Loader, standalone. Frozen from the live SanguineOS
+  desktop (bloodgrimoire.com) on 2026-12-26 for the Ledger Console
+  package — see ../PROVENANCE.md for the exact sources and hashes.
+
+  Everything the loader does is the desktop window's own code, copied
+  byte-for-byte: its styles, its markup, the cartridge core it embeds,
+  and its logic (front door, sheet, create, claim, legacy lab paths).
+  The only adaptations are the page frame (CSS marked ADAPTATION
+  below) and the mount call at the end of the script, which hands the
+  loader the page's container element where the desktop's window
+  manager handed it a window. Behavior is otherwise identical,
+  including the ?cartnet=testnet rehearsal switch and the house it
+  talks to: https://house.bloodgrimoire.com.
+-->
+<style>
+  :root{
+    --oxblood:#2b0509;
+    --oxblood-2:#450a12;
+    --cardinal:#7d0f1d;
+    --cardinal-hi:#b81f30;
+    --cardinal-lo:#4a0811;
+    --blood:#c1272d;
+    --gold:#c9a86a;
+    --gold-dim:#9a7f4e;
+    --gun:#2e3238;
+    --gun-hi:#4a5058;
+    --gun-lo:#191c20;
+    --paper:#f5f0e6;
+    --paper-dim:#e9e1d2;
+    --ink:#241a1a;
+    --taskbar-h:44px;
+  }
+  *{box-sizing:border-box;}
+  button{font-family:inherit;cursor:pointer;}
+  :focus-visible{outline:2px solid var(--gold);outline-offset:2px;}
+  /* ---- page frame (ADAPTATION: the desktop window chrome is gone;
+     the loader's own rules above are the desktop's, verbatim) ---- */
+  body{margin:0;font-family:Tahoma,Verdana,"Segoe UI",Arial,sans-serif;background:var(--oxblood);color:var(--ink);}
+  .lc-page{max-width:680px;margin:0 auto;padding:18px 12px 28px;}
+  #cartRoot{border:1px solid var(--gold-dim);border-radius:6px;box-shadow:0 4px 24px rgba(0,0,0,.45);}
+  .statusline{font-size:12px;font-weight:700;color:#6d0d1a;background:rgba(201,168,106,.18);border:1px solid #c9bda9;border-radius:3px;padding:7px 10px;margin-bottom:6px;}
+  .win-body{flex:1;overflow:auto;padding:16px 18px;font-size:13.5px;line-height:1.55;background:linear-gradient(180deg,var(--paper),var(--paper-dim));}
+  .win-body h3{margin:0 0 8px;font-family:Georgia,serif;font-size:19px;color:var(--cardinal-lo);}
+  .win-body h4{margin:18px 0 6px;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--cardinal);}
+  .win-body p{margin:0 0 10px;}
+  .win-body a{color:#8b1220;font-weight:700;}
+  .win-body ul{margin:6px 0 10px;padding-left:20px;}
+  .win-body li{margin-bottom:5px;}
+  .tool label{display:block;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#6d0d1a;margin:10px 0 4px;}
+  .tool textarea,.tool input[type="text"],.tool input[type="password"],.tool input[type="number"],.tool select{
+    width:100%;border:1px solid #8d7f7c;border-radius:3px;background:#fffdf8;color:#1d1414;
+    font-family:Consolas,"Courier New",monospace;font-size:13px;padding:9px;
+    box-shadow:inset 1px 2px 4px rgba(0,0,0,.12);
+  }
+  .tool textarea{min-height:130px;resize:vertical;}
+  .tool .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;}
+  .xp-btn{
+    min-height:38px;padding:7px 18px;border-radius:4px;font-size:13px;font-weight:700;
+    border:1px solid #4a3a38;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.5);
+    background:linear-gradient(180deg,#a31624,#7d0f1d 55%,#590a14);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 1px 3px rgba(0,0,0,.35);
+  }
+  .xp-btn:hover{filter:brightness(1.15);}
+  .xp-btn.alt{background:linear-gradient(180deg,var(--gun-hi),var(--gun) 55%,var(--gun-lo));}
+  .tool output{
+    display:block;margin-top:12px;padding:10px 12px;border:1px solid #8d7f7c;border-radius:3px;
+    background:#1c1214;color:#f3d9b8;font-family:Consolas,"Courier New",monospace;font-size:12.5px;
+    white-space:pre-wrap;word-break:break-word;min-height:44px;
+  }
+  .tool output:empty{display:none;}
+  .note{font-size:12px;color:#6b5954;}
+  /* ============ CARTRIDGE LOADER ============ */
+  .cart-hud{margin-top:14px;border:1px solid var(--gold-dim);border-radius:5px;padding:14px 16px;color:#f5e9d6;background:linear-gradient(160deg,#450a12,#2b0509 60%,#1c0307);box-shadow:inset 0 0 0 1px rgba(0,0,0,.5);}
+  .cart-name{font-family:Georgia,serif;font-size:26px;line-height:1.15;color:#ffe9c9;overflow-wrap:break-word;}
+  .cart-class{font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--gold);margin-top:3px;overflow-wrap:break-word;}
+  .cart-ability{display:flex;gap:8px;align-items:baseline;margin-top:6px;font-family:Consolas,"Courier New",monospace;font-size:12.5px;color:#f3d9b8;}
+  .cart-ability-label{font-size:10px;font-weight:700;letter-spacing:.18em;color:var(--gold);}
+  .cart-rule{border:none;border-top:1px solid var(--gold-dim);margin:16px 0 2px;}
+  .cart-frontier{border:1px solid var(--gold-dim);border-left:4px solid var(--blood);border-radius:4px;padding:9px 11px;margin:10px 0;font-size:12.5px;line-height:1.5;color:#f3d9b8;background:rgba(69,10,18,.35);}
+  .cart-net-badge{display:inline-block;font-weight:700;letter-spacing:.14em;font-size:11px;padding:2px 8px;border-radius:3px;background:var(--gold);color:#2b0509;margin-right:8px;vertical-align:1px;}
+  .cart-create textarea{min-height:0;}
+  .cart-meta{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:11px;}
+  .cart-level{font-size:11px;font-weight:700;letter-spacing:.12em;padding:3px 10px;border-radius:20px;background:var(--gold);color:#2b0509;border:1px solid #8a6d35;white-space:nowrap;}
+  .cart-xp{font-family:Consolas,"Courier New",monospace;font-size:13px;color:#f3d9b8;}
+  .cart-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:12px;}
+  @media(min-width:520px){.cart-stats{grid-template-columns:repeat(6,1fr);}}
+  .cart-stat{background:rgba(0,0,0,.35);border:1px solid rgba(201,168,106,.45);padding:6px 4px;text-align:center;border-radius:3px;}
+  .cart-stat b{display:block;font-size:16px;color:#fff;line-height:1.1;}
+  .cart-stat span{font-size:9px;letter-spacing:.14em;color:var(--gold);}
+  .cart-verdict{display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;margin-top:12px;font-family:Consolas,"Courier New",monospace;font-size:12.5px;}
+  .cart-verdict .ok{color:#5eeaa0;font-weight:700;}
+  .cart-verdict .ev{color:#d8c8b8;}
+  .cart-log{margin-top:12px;display:flex;flex-direction:column;gap:5px;}
+  .cart-log-head{font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--cardinal);margin-top:14px;}
+  .cart-row{display:flex;gap:9px;align-items:baseline;flex-wrap:wrap;border:1px solid #c9bda9;background:#fffdf8;border-radius:4px;padding:7px 10px;font-size:12.5px;}
+  .cart-seq{font-family:Consolas,"Courier New",monospace;font-weight:700;color:#8b1220;white-space:nowrap;}
+  .cart-sum{flex:1;min-width:140px;color:#332522;overflow-wrap:break-word;}
+  .cart-kind{flex:0 0 auto;font-size:10px;font-weight:700;letter-spacing:.1em;padding:2px 7px;border-radius:20px;}
+  .cart-kind.game{background:#8b1220;color:#ffd9d4;border:1px solid #5c0a16;}
+  .cart-kind.self{background:#3a3f46;color:#e8e2d4;border:1px solid #191c20;}
+  .cart-state{margin-top:14px;border:1px solid #8b1220;background:rgba(139,18,32,.07);border-radius:4px;padding:12px 14px;}
+  .cart-state .t{font-weight:700;color:#7d0f1d;font-size:14.5px;margin:0 0 4px;}
+  .cart-state p{margin:0;}
+  .cart-foot{margin-top:14px;}
+  .cart-claim textarea,.cart-legacy-builder textarea{min-height:0;}
+  .cart-signin{text-align:center;}
+  .cart-signin img{display:block;width:180px;height:180px;margin:10px auto 2px;background:#fff;border:1px solid #c9bda9;border-radius:4px;}
+  .cart-signin .row{justify-content:center;}
+  .cart-signin a.xp-btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;box-sizing:border-box;}
+</style>
+</head>
+<body>
+<div class="lc-page">
+<div id="cartRoot" class="win-body">
+<h3>Cartridge Loader</h3><p>Characters live on the ledger, in the open. This window reads a wallet’s <b>BLOODCART/1</b> entries on the XRPL mainnet and hands the records to the cartridge core — a Blood program — which verifies the chain and deals the character. Every stat on the sheet is the core’s word, never this page’s arithmetic. To play as a character, prove the wallet is yours. To look at one, just ask.</p><div class="cart-frontier"><span class="cart-net-badge">MAINNET</span><span>Frontier rules: this is an experiment built on pre-alpha magic. Characters live on the main ledger and are permanent. The sign-in is not a transaction and spends nothing — and nothing here can take your XRP. We can never prove your wallet for you: a wallet you lose control of takes its character with it. Play like it matters, because here it does.</span></div><div class="tool"><label for="cartAddr">Wallet address</label><input type="text" id="cartAddr" value="rGK6ZQE1v6bRB1NbVQvuujA8st2octR5oc" spellcheck="false" /><div class="row"><button class="xp-btn" id="cartProve" type="button">Prove it’s you</button><button class="xp-btn alt" id="cartView" type="button">View sheet</button></div><div class="statusline" id="cartStatus" aria-live="polite">No cartridge loaded.</div><div id="cartSigninWrap" class="cart-signin" style="display:none"><img id="cartQr" alt="Xaman sign-in QR code" /><div class="row"><a class="xp-btn" id="cartSignLink" href="#" target="_blank" rel="noopener">Open in Xaman</a><button class="xp-btn alt" id="cartSignCancel" type="button">Cancel</button></div><div class="statusline" id="cartSigninStatus" aria-live="polite">Approve the sign-in in Xaman — it is not a transaction and spends nothing. This page checks every few seconds; you have five minutes.</div></div><div id="cartResult"></div><div class="row" id="cartDoorLockWrap" style="display:none"><button class="xp-btn alt" id="cartDoorLock" type="button">Lock — forget my proof</button></div></div><div class="tool cart-create"><div class="cart-log-head">Create a character</div><label for="cartName">Character name</label><input type="text" id="cartName" maxlength="32" placeholder="Character name" spellcheck="false" /><label for="cartClass">Class</label><select id="cartClass"><option value="Knight">Knight</option><option value="Rogue">Rogue</option><option value="Mage">Mage</option><option value="Cleric">Cleric</option></select><p class="note">Creating asks the house to roll your stats and write your birth record on the ledger. It takes the wallet you proved above — prove it’s you first, then create.</p><div class="row"><button class="xp-btn" id="cartCreate" type="button">Create character</button></div><div class="statusline" id="cartCreateStatus" aria-live="polite">No creation request yet.</div></div><div class="tool cart-claim" id="cartClaimWrap" style="display:none"><div class="cart-log-head">Claim a run’s reward</div><p class="note">Finished a run in Major Blood? Paste its claim here. The house re-runs the game, and if the claim matches, writes your reward to the ledger.</p><textarea id="cartClaimText" rows="5" style="width:100%" spellcheck="false"></textarea><div class="row"><button class="xp-btn" id="cartClaimBtn" type="button">Submit claim to the house</button></div><div class="statusline" id="cartClaimStatus" aria-live="polite">No claim submitted yet.</div></div><hr class="cart-rule" /><div class="row"><button class="xp-btn alt" id="cartLegacyToggle" type="button">Legacy lab paths</button></div><div id="cartLegacyWrap" style="display:none"><p class="note">Characters made before the front door — Aldric, Sable, Mira, Primus — open here, by their own versions’ keys. New characters use the front door above.</p><div class="tool"><div class="row"><button class="xp-btn" id="cartLoad" type="button">Load cartridge</button></div><div id="cartSigWrap" style="display:none"><label for="cartSig">Signature over BLOODCART-KEY v1 (hex) — legacy lab path</label><input type="text" id="cartSig" value="" spellcheck="false" autocomplete="off" /><div class="row"><button class="xp-btn" id="cartOpen" type="button">Open cartridge</button><button class="xp-btn alt" id="cartLock" type="button">Lock</button></div></div></div><div class="tool cart-ceremony"><div class="cart-log-head">Key ceremony — legacy path</div><p>Your character binds to your real wallet, not to anything this page could hand you to lose. The ceremony builds one fixed transaction — a 1-drop Payment to the house, Sequence 0, marked BLOODCART-KEY. <b>Sign this in your wallet. Do not send it — signing is all it takes.</b> This transaction is never submitted; it exists only to be signed. Your wallet’s signature over this exact template is always the same, so the key is re-made on demand, every time you sign. <b>Your wallet is the key. There is nothing to lose.</b></p><div class="row"><button class="xp-btn" id="cartCeremonyBuild" type="button">Build the ceremony template</button></div><label for="cartCeremonyUnsigned">Unsigned template (hex) — sign this in your wallet, sign-only</label><textarea id="cartCeremonyUnsigned" rows="4" readonly style="display:none;width:100%" spellcheck="false"></textarea><label for="cartCeremonySigned">Signed blob (hex) — paste the signed blob back here</label><textarea id="cartCeremonySigned" rows="4" style="width:100%" spellcheck="false" autocomplete="off"></textarea><div class="row"><button class="xp-btn" id="cartCeremonyRun" type="button">Run the ceremony</button><button class="xp-btn alt" id="cartCeremonyOpen" type="button" style="display:none">Open cartridge with the ceremony key</button></div><div class="statusline" id="cartCeremonyStatus" aria-live="polite">No ceremony run yet.</div><p class="note">This page checks the signed blob against the template field by field, derives the key from the signature, and discards the blob and the signature. The key lives in this page’s memory only; locking or closing this window clears it.</p></div><div class="tool cart-legacy-builder"><p class="note">The legacy creation builder: with a ceremony key run above, or a message signature pasted here, Create character (above) prepares a request for the house runner instead of sending one.</p><label for="cartCreateSig">Signature over BLOODCART-KEY v1 (hex) — legacy lab path</label><input type="password" id="cartCreateSig" placeholder="Signature over BLOODCART-KEY v1 (hex)" spellcheck="false" autocomplete="off" /><textarea id="cartRequest" rows="5" readonly style="display:none;width:100%"></textarea></div></div><p class="note cart-foot">BLOODCART/1 — XRPL mainnet. Reading a sheet is public and needs no proof. Creating and claiming ask you to prove the wallet in Xaman; the proof and your house session live in this page’s memory only, and locking or closing this window clears them.</p>
+</div>
+</div>
+<script>
+"use strict";
+  function htBytes(b64){
+    var bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (var i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  /* ---------------- Cartridge core: the BLOODCART/1 reference core ----------------
+     The cartridge reference core compiled from Blood (44,910 bytes, zero host
+     imports), inlined verbatim below as CART_WASM. It speaks the Hand Tools
+     ABI, so it rides the same host-shell calling convention as the Hand
+     Tools: instantiate with no imports, run __wasm_call_ctors if present,
+     blood_alloc(size, 1) allocates, and ht_run(inPtr, inLen, outPtr, outCap)
+     returns the full output length (enlarge and re-call if it exceeds
+     outCap). The page hands the core the decrypted records as text — one
+     canonical JSON record per line — and the core alone judges the chain
+     and computes the character sheet. No stat is computed in JavaScript. */
+  var CART_WASM = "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AAALIAIQloCAgAAACyACEJeAgIAAAAsgAhCYgICAAAALIAIQmYCAgAAACyACEJqAgIAAAAsgAhCbgICAAAALIAIQnICAgAAACyACEJ2AgIAAAAsgAhCegICAAAALIAIQn4CAgAAACyACEKCAgIAAAAsgAhChgICAAAALIAIQooCAgAAACyACEKOAgIAAAAsgAhCFgICAAAALIAIQpICAgAAACyACEKWAgIAAAAsNAEEBIAAQkICAgAAACw0AQQIgABCQgICAAAALDQBBAyAAEJCAgIAAAAsNAEEEIAAQkICAgAAACw0AQQUgABCQgICAAAALDQBBBiAAEJCAgIAAAAsNAEEHIAAQkICAgAAACw0AQQggABCQgICAAAALDQBBCSAAEJCAgIAAAAsNAEEKIAAQkICAgAAACw0AQQsgABCQgICAAAALDQBBDCAAEJCAgIAAAAsNAEENIAAQkICAgAAACw0AQQ4gABCQgICAAAALDQBBDyAAEJCAgIAAAAsNAEEQIAAQkICAgAAACw0AQREgABCQgICAAAALDQBBEiAAEJCAgIAAAAsNAEEUIAAQkICAgAAACw0AQRUgABCQgICAAAALLwBBAEEBNgKwi8CAAEEAIAE2ArSLwIAAQQAgADYCuIvAgABBAEEANgK8i8CAAAALLwBBAEEENgKwi8CAAEEAIAE2ArSLwIAAQQAgADYCuIvAgABBAEEANgK8i8CAAAALLwBBAEEFNgKwi8CAAEEAIAE2ArSLwIAAQQAgADYCuIvAgABBAEEANgK8i8CAAAALLwBBAEEGNgKwi8CAAEEAIAE2ArSLwIAAQQAgADYCuIvAgABBAEEANgK8i8CAAAALLwBBAEEHNgKwi8CAAEEAIAE2ArSLwIAAQQAgADYCuIvAgABBAEEANgK8i8CAAAALLwBBAEEJNgKwi8CAAEEAIAE2ArSLwIAAQQAgADYCuIvAgABBAEEANgK8i8CAAAALLwBBAEEKNgKwi8CAAEEAIAE2ArSLwIAAQQAgADYCuIvAgABBAEEANgK8i8CAAAALVwEBfwJAA0BBACgC8I/AgAAiAUUNASABKQMIIABUDQFBACABKAIANgLwj8CAACABKAIQIAEpAxggASgCIBGAgICAAICAgIAADAALC0EAIAA3A+CLwIAACzMBAX8CQEEAKALYi8CAACIARQ0AQQBCADcD4IvAgABBAEEANgLYi8CAACAAEISAgIAACwspACAAQQAoAviPwIAANgIAIAAgATYCICAAIAI3AxhBACAANgL4j8CAAAsQAEEAIAAoAgA2AviPwIAAC4kFCQF/AX4BfwF+AX8CfgJ/An4BeyOAgICAAEEQayIEJICAgIAAAkACQAJAAkACQAJAAkAgAykDECIFQjiIQh+DIAMpAwggBUKAgICAgICAgKB/UyIGGyIHQn98IAJaDQAgAyADKAIAIAYbIQggB0JwgyEJIAIgB31CAXwhCiAHpyABakEBaiELIAEhDEIAIQ0DQEIAIQ5BASEGAkACQCAHQhBUDQD9DAAAAAAAAAAAAAAAAAAAAAAhDyAMIQMgCCEGIAkhBQNAIA8gA/0AAAAgBv0AAAD9JP1QIQ8gA0EQaiEDIAZBEGohBiAFQnB8IgVCAFINAAsgD0EH/WtBB/1s/VNBAXMhBiAJIQ4gByAJUQ0BCyAHIA59IQUgDqchAwNAIAwgA2otAAAgCCADai0AAEYgBnEhBiADQQFqIQMgBUJ/fCIFQgBSDQALCwJAIAZBAXFFDQAgDUJ/UQ0CIA0gB3wiDiANVA0GQQAhA0IAIQUgDiACWg0EIAEgDqdqLQAAQVBqIgZB/wFxQQlLDQQgBq1C/wGDIQUgDkIBfCIOIAJUDQNBASEDDAQLIAxBAWohDCALQQFqIQsgDUIBfCINIApSDQALCyAAQQA6AAggAEIANwMADAILA0ACQCALLQAAQVBqIgNB/wFxQQlNDQBBASEDDAILIAQgBUIAQgpCABCNgICAACAEKQMIUEUNBCAEKQMAIgcgA61C/wGDfCIFIAdUDQVBASEDIAtBAWohCyAOQgF8Ig4gAlQNAAsLIAAgAzoACCAAIAU3AwALIARBEGokgICAgAAPC0Gn/cDdBUEQEKaAgIAAAAtBp/3A3QVBLxCmgICAAAALQaf9wN0FQS4QpoCAgAAAC+kFCwF/AX4CfwF+AX8BfgF/AX4BfwJ+AXsjgICAgABBMGsiBCSAgICAAEIAIQVBACEGQZCEwIAAIQcCQAJAIAMpAxAiCEI4iEIfgyADKQMIIAhCgICAgICAgICgf1MiCRsiCkJ/fCACWg0AIAMgAygCACAJGyELIApCcIMhDCABIAqnaiENIAIgCn1CAXwhDkIAIQ8DQEIAIQhBASEJAkACQCAKQhBUDQD9DAAAAAAAAAAAAAAAAAAAAAAhECABIQMgCyEJIAwhBQNAIBAgA/0AAAAgCf0AAAD9JP1QIRAgA0EQaiEDIAlBEGohCSAFQnB8IgVCAFINAAsgEEEH/WtBB/1s/VNBAXMhCSAMIQggCiAMUQ0BCyAKIAh9IQUgCKchAwNAIAEgA2otAAAgCyADai0AAEYgCXEhCSADQQFqIQMgBUJ/fCIFQgBSDQALCwJAAkAgCUEBcUUNACAPQn9RDQECQAJAIA8gCnwiCCAPVA0AAkACQCAIIAJUDQBCACEFQQAhAUIAIQoMAQtBACEBQgAhCkEAIQNCACEFA0AgDS0AACIJQSJGDQECQCAFIApUDQAgBUJ/UQ0EIAQgAa0gBSAKQgFC6ZG3ugcQtICAgAAgBCgCACEBIAQpAwghCgsgASADaiAJOgAAIANBAWohAyANQQFqIQ0gCCAFQgF8IgV8IAJUDQALCyAEQRBqQcCLwIAAIAEgBVAbIAUQu4CAgAACQAJAIAQtABANACAEKQMoIQggBCkDICEFIAQoAhwhBiAEKAIYIQcgClANCAwBC0IAIQVBACEGQZCEwIAAIQdCACEIIApQDQcLIAGtIApCARDKgICAABoMBgtB9Mib3QNBDhCmgICAAAALQfTIm90DQSIQqoCAgAAACyABQQFqIQEgDUEBaiENIA9CAXwiDyAOUg0BCwtCACEFC0IAIQgLIAAgBzYCACAAIAY2AgQgACAFNwMIIAAgCDcDECAEQTBqJICAgIAAC6JtEAJ/BX4BfwF+AXsCfgF/An4BfwV+AX8CfgJ/A34Ffwp+I4CAgIAAQZAUayIEJICAgIAAIARBwAhqQQAoAtiLwIAAIgVFQQApA+CLwIAAIgYQr4CAgAAgBEEAKQOQjsCAACIHNwO4CAJAIAdQDQBBAEIANwOQjsCAAAsCQAJAAkACQAJAIAFBAEgNACAArSABrSIIfEKAgICAEFoNAAJAAkAgAA0AIAENAQsCQCADQQBIDQAgAq0gA60iCXxCgICAgBBaDQACQAJAIAINACADDQELAkACQCABRQ0AIANFDQAgAiAAIAFqTw0AIAAgAiADakkNAQsCQAJAIAENAEIAIQpBwIvAgAAhC0IAIQwMAQtBACELQgAhDEEAIQFCACEHA0AgACABai0AACEDAkAgByAMVA0AIARBqAhqIAutIAcgDEIBQrvIqOQMELSAgIAAIAQoAqgIIQsgBCkDsAghDAsgCyABaiADOgAAIAFBAWohASAIIAdCAXwiB1INAAsgC60hCgsgBEHwE2ogCyAIELuAgIAAAkACQAJAIAQtAPATDQAgBCkDiBQhByAEKQOAFCEIIAQoAvwTIQEgBCgC+BMhAyAMUEUNAQwCC0GQhMCAACEDQQAhAUIAIQhCACEHIAxQDQELIAogDEIBEMqAgIAAGgsgBCAHNwOwCSAEIAg3A6gJIAQgATYCpAkgBCADNgKgCSAEQdgJaiAEQaAJahDDgICAACAEQZCEwIAANgLYECAE/QwAAAAAAAAAAAAAAAAAAAAAIg39CwLcEEEAIQAgBEEANgLsECAEQZCEwIAANgLAECAEIA39CwLEECAEQQA2AtQQIARBkITAgAA2AqgQIAQgDf0LAqwQIARBADYCvBAgBCAEKQPoCTcDgBEgBCAE/QAD2An9CwPwEEIAIQ4gBEGYCGpCAEIFQgBCCELB0a2RCxC0gICAACAEKQOgCCEPIAQoApgIIhAgDf0LAyAgECAN/QsDECAQIA39CwMAIARBiAhqQgBCBUIAQghCwdGtkQsQtICAgAAgBCkDkAghESAEKQOICCISpyITIA39CwMgIBMgDf0LAxAgEyAN/QsDACAEQdgTaq0hFCAEQfATaq0hFQJAIAQpA/gQIgxQRQ0AQgAhFkIAIRdCACEYQQAhGQwIC0EAIRlCACEYQgAhF0IAIRpCACEbQQAhHEIAIQ5CACEKAkACQANAIAQoAvAQIAqnQRhsaiEBAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQANAIAFBEGopAwAiB0I4iEIfgyABQQhqKQMAIAdCgICAgICAgICgf1MiAxsiCFBFDQEgAUEYaiEBIAwgCkIBfCIKUQ0CDAALCyABIAEoAgAgAxshCyAKQgF8IQpCACEWQQAhAEEAIQFCACEHA0AgCyABai0AACEDAkAgByAWVA0AIARB+AdqIACtIAcgFkIBQpej19cAELSAgIAAIAQoAvgHIQAgBCkDgAghFgsgACABaiADOgAAIAFBAWohASAIIAdCAXwiB1INAAsgBEIANwOIDSAEQgY3A4ANIARBADYC/AwgBEG8gMCAADYC+AwgBEGYEGogACAIIARB+AxqELGAgIAAIARCADcD8AwgBEIINwPoDCAEQQA2AuQMIARBiYPAgAA2AuAMIAQtAKAQIR0gBCkDmBAhHiAEQeAHaiAAIAggBEHgDGoQsoCAgAAgBCAEKQPwByIfNwOQECAEIAQpA+gHIiA3A4gQIAQgBCgC5Ac2AoQQIAQgBCgC4AciAzYCgBAgDlBFDQEgBEIANwP4DyAEQsAANwPwDyAEQQA2AuwPIARBvILAgAA2AugPIB1BAXFFDQIgHlBFDQZBvILAgAAhAULAACEMQgAhBwwECyAcIQAgGiEWDBwLAkACQCAbQgBSDQAgBCAN/QsD8BMgBCAN/QsDgBQgBEIgNwPgEyAEIARB8BNqNgLYE0HAi8CAAEIAIARB2BNqQYCJwIAAQQQQv4CAgAAaIAQgBP0AA4AU/QsDyAkgBCAE/QAD8BP9CwO4CQwBCyAEIA39CwPwEyAEIA39CwOAFCAEQiA3A+ATIAQgBEHwE2o2AtgTIBwgGyAEQdgTakGAicCAAEEEEL+AgIAAGiAEIAT9AAOAFP0LA8gJIAQgBP0AA/AT/QsDuAkLIAQgBP0AA8gJ/QsD0AwgBCAE/QADuAn9CwPADEIAIQcgBEIANwPQEyAEQhA3A8gTQQAhISAEQQA2AsQTIARBgIDAgAA2AsATQZCEwIAAIQFCICEbIARBwAxqIQNCACEMA0AgBCkD0BMiH0I4iEIfgyAEKQPIEyAfQoCAgICAgICAoH9TIgsbIh8gAy0AACIiQQR2IiOtIiBYDQggBEHAE2ogBCgCwBMgCxsiJCAjaiIlLAAAIgtBv39MDQkCQCAgQgF8IiAgH1ENACAkICCnaiwAAEG/f0wNCwsgIkEPcSIjrSEfAkACQCAHIAxYDQAgB0IBUw0AIAFFDQAgASAMp2ogCzoAACAMQgF8IQwMAQsgBCAHNwOAFCAEIAw3A/gTIAQgITYC9BMgBCABNgLwEyAEQcgHaiAVICWtQgFCgdjFzQcQxoCAgAAgBCkD2AchByAEKQPQByEMIAQoAswHISEgBCgCyAchAQsgBCkD0BMiIEI4iEIfgyAEKQPIEyAgQoCAgICAgICAoH9TIgsbIiAgH1gNCyAEQcATaiAEKALAEyALGyIiICNqIiMsAAAiC0G/f0wNDAJAIB9CAXwiHyAgUQ0AICIgH6dqLAAAQb9/TA0OCwJAAkAgByAMWA0AIAFFDQAgB0IBUw0AIAEgDKdqIAs6AAAgDEIBfCEMDAELIAQgBzcD6BMgBCAMNwPgEyAEICE2AtwTIAQgATYC2BMgBEGwB2ogFCAjrUIBQoHYxc0HEMaAgIAAIAQpA8AHIQcgBCkDuAchDCAEKAK0ByEhIAQoArAHIQELIANBAWohAyAbQn98IhtCAFINAAsCQCAEKQPQEyIfQgFTDQAgBDUCwBMgHxC3gICAABoLIAQgBzcD+A8gBCAMNwPwDyAEICE2AuwPIAQgATYC6A8gHUEBcQ0BIAdCAVMNACABrSAHELeAgIAAGgsgBCkDkBAiB0IBUw0ZDBgLIB4gDlINASAEKQOQECEfIAQpA4gQISAgBCgCgBAhAwsgH0I4iEIfgyAgIB9CgICAgICAgICgf1MiCxsiGyAHQjiIQh+DIAwgB0KAgICAgICAgKB/UyIjG1ENAkEBIQsMAwsgB0IBUw0AIAGtIAcQt4CAgAAaCyAeIQ4gBCkDkBAiB0IBWQ0UDBULAkAgG1BFDQBBACELDAELIARBgBBqIAMgCxsgBEHoD2ogASAjGyAbpxCOgICAAEEARyELCwJAIAdCAVMNACABrSAHELeAgIAAGgsCQCAfQgFTDQAgA60gHxC3gICAABoLIAsNEyAEQgA3A7gMIARCCDcDsAwgBEEANgKsDCAEQaWDwIAANgKoDCAEQZgHaiAAIAggBEGoDGoQsoCAgAAgBEIANwOgDCAEQgU3A5gMIARBADYClAwgBEHDgMCAADYCkAwgBCAEKQOoByIHNwPgDyAEIAQpA6AHIgw3A9gPIAQgBCgCnAc2AtQPIAQgBCgCmAciAzYC0A8gBEHAD2ogACAIIARBkAxqELGAgIAAAkAgBC0AyA9BAUcNACAYIAQpA8APfCIfIBhUDQcgHyEYC0EAIQEgB0I4iEIfgyAMIAdCgICAgICAgICgf1MiCxtCeXwiDEIDVg0HAkACQAJAIAynDgQACgIBAAsgBEHQD2ogAyALGyILKAAAQefKuasGcyALQQNqKAAAQeXmpZsHc3INCQJAIAdCAVMNACADrSAHELeAgIAAGgsgBEIANwOIDCAEQgg3A4AMIARBADYC/AsgBEGug8CAADYC+AsgBEGAB2ogACAIIARB+AtqELKAgIAAIAQpA5AHIQcgBCkDiAchDCAEKAKEByEBIAQoAoAHIQMCQCAEKQPoECIfQgFTDQAgBDUC2BAgHxC3gICAABoLIAQgBzcD6BAgBCAMNwPgECAEIAE2AtwQIAQgAzYC2BAgBEIANwPwCyAEQgk3A+gLIARBADYC5AsgBEGbg8CAADYC4AsgBEHoBmogACAIIARB4AtqELKAgIAAIAQpA/gGIQcgBCkD8AYhDCAEKALsBiEBIAQoAugGIQMCQCAEKQPQECIfQgFTDQAgBDUCwBAgHxC3gICAABoLIAQgBzcD0BAgBCAMNwPIECAEIAE2AsQQIAQgAzYCwBAgBEIANwPYCyAEQgs3A9ALIARBADYCzAsgBEH9gsCAADYCyAsgBEHQBmogACAIIARByAtqELKAgIAAIAQpA+AGIQcgBCkD2AYhDCAEKALUBiEBIAQoAtAGIQMCQCAEKQO4ECIfQgFTDQAgBDUCqBAgHxC3gICAABoLIAQgBzcDuBAgBCAMNwOwECAEIAE2AqwQIAQgAzYCqBAgCEIJVA0KIAAtAAAhC0IIIQdBACEDAkADQCALISMgACADaiIBQQFqLQAAIQsCQCABQQhqLQAAQfsARw0AIAFBB2otAABB/wFxQTpHDQAgAUEGai0AAEH/AXFBIkcNACABQQVqLQAAQf8BcUHzAEcNACABQQRqLQAAQf8BcUH0AEcNACABQQNqLQAAQf8BcUHhAEcNACABQQJqLQAAQf8BcUH0AEcNACALQf8BcUHzAEcNACAjQf8BcUEiRg0CCyADQQFqIQMgCCAHQgF8IgdSDQAMDAsLIAdCB1ENCiAEQgA3A8ALIARCBjcDuAsgBEEANgK0CyAEQeWAwIAANgKwCyAEQbAPaiAAIAggBEGwC2oQsYCAgAAgBEIANwOoCyAEQgY3A6ALIARBADYCnAsgBEHJgMCAADYCmAsgBCkDsA8hByAELQC4DyEBIARBoA9qIAAgCCAEQZgLahCxgICAACAEQgA3A5ALIARCBjcDiAsgBEEANgKECyAEQdeAwIAANgKACyAEKQOgDyEMIAQtAKgPIQMgBEGQD2ogACAIIARBgAtqELGAgIAAIARCADcD+AogBEIGNwPwCiAEQQA2AuwKIARB0IDAgAA2AugKIAQpA5APIR8gBC0AmA8hCyAEQYAPaiAAIAggBEHoCmoQsYCAgAAgBEIANwPgCiAEQgY3A9gKIARBADYC1AogBEHegMCAADYC0AogBCkDgA8hGyAELQCIDyEjIARB8A5qIAAgCCAEQdAKahCxgICAACAEQgA3A8gKIARCBjcDwAogBEEANgK8CiAEQeyAwIAANgK4CiAEKQPwDiEgIAQtAPgOISIgBEHgDmogACAIIARBuApqELGAgIAAIAMgAXFFDQogIyALcUH/AXFFDQogBC0A6A4gInFB/wFxRQ0KIAQpA+AOIR4gBEHABmpCAEIFQgBCCELB0a2RCxC0gICAACAEKQPIBiEmIAQoAsAGIgEgBzcDACABQShqIB43AwAgAUEgaiAgNwMAIAFBGGogGzcDACABQRBqIB83AwAgAUEIaiAMNwMAIBCtIA9CCBDKgICAABpBASEZIAEhECAmIQ8MCgsgBEHQD2ogAyALGyIBKQAAQunolev2y9m39QCFIAFBCGozAABC7sgBhYRQIQEMCAsgBEHQD2ogAyALGyILKQAAQuLezZv369q07ACFIAtBCGoxAABC7ACFhFBFDQcCQCAHQgFTDQAgA60gBxC3gICAABoLIBdCAXwiF0IAUg0IQeDo1sgFQdcBEKaAgIAAAAtBgOzi5gNBHRCngICAAAALQYDs4uYDQR0QrICAgAAAC0GA7OLmA0EdEKyAgIAAAAtBgOzi5gNBJRCngICAAAALQYDs4uYDQSUQrICAgAAAC0GA7OLmA0ElEKyAgIAAAAtB4OjWyAVB/wAQpoCAgAAACwJAIAdCAVMNACADrSAHELeAgIAAGgsgAUUNACAEQgA3A7AKIARCCDcDqAogBEEANgKkCiAEQZKDwIAANgKgCiAEQagGaiAAIAggBEGgCmoQsoCAgAAgBCAEKQO4BiIHNwOYCiAEIAQpA7AGIgw3A5AKIAQgBCgCrAY2AowKIAQgBCgCqAYiIzYCiAoCQAJAIAdCOIhCH4MgDCAHQoCAgICAgICAoH9TIgEbQgNSDQACQCAEQYgKaiAjIAEbIgMvAABB06gBcyADQQJqIiQtAABB0gBzckH//wNxDQBBACEiQQEhAUEAIQsMAgtBACEiAkAgAy8AAEHEigFzICQtAABB2ABzckH//wNxDQBBASEBQQEhCwwCC0ECIQtBASEBIAMvAABB1pIBcyADQQJqLQAAQdQAc3JB//8DcUUNAQJAIAMvAABByZwBcyAkLQAAQdQAc3JB//8DcQ0AQQMhCwwCCwJAIAMvAABB15IBcyAkLQAAQdMAc3JB//8DcQ0AQQQhCwwCCyADLwAAQcyqAXMgJC0AAEHLAHNyQf//A3ENAEEFIQsMAQtB4wAhC0EBISJBACEBCwJAIAdCAVMNACAjrSAHELeAgIAAGgsgBEIANwOACiAEQgk3A/gJIARBADYC9AkgBEGygMCAADYC8AkgBEHQDmogACAIIARB8AlqELGAgIAAIAEgBC0A2A5xQQFHDQAgIg0BIBMgC0EDdGoiASkDACIHIAQpA9AOfCIMIAdUDQMgASAMNwMACwJAIBpQDQAgHK0gGkIBEMqAgIAAGgsgDkIBfCIOQgBRDQMgCiAEKQP4ECIHIAogB1YbIQwgFiEaIAghGyAAIRwgCiAHVA0BDAsLC0Hg6NbIBUHyARCngICAAAALQeDo1sgFQfEBEKaAgIAAAAtB4OjWyAVB/QEQpoCAgAAAC0GWro2HAUF/EKuAgIAAAAtBlq6NhwFBfxCrgICAAAALQZaujYcBQX8Qq4CAgAAAC0GWro2HAUF/EKuAgIAAAAtBlq6NhwFBfxCrgICAAAALIAQ1AoAQIAcQt4CAgAAaCwJAIBZQDQAgAK0gFkIBEMqAgIAAGgsCQCAaUA0AIBytIBpCARDKgICAABoLIBJC/////w+DIBFCCBDKgICAABogEK0gD0IIEMqAgIAAGgJAIAQpA7gQIgdCAVMNACAENQKoECAHELeAgIAAGgsCQCAEKQPQECIHQgFTDQAgBDUCwBAgBxC3gICAABoLAkAgBCkD6BAiB0IBUw0AIAQ1AtgQIAcQt4CAgAAaCyAEQfAQahDSgICAACAEQgA3A+gTIARCFTcD4BMgBEEANgLcEyAEQbeDwIAANgLYEwJAAkAgDkLkAFQNACAEQdgTaiAOEMKAgIAAGiAEKQPoEyEKIAQpA+ATIQcMAQsgBEIANwOAFCAEQhU3A/gTIARBADYC9BMgBEG3g8CAADYC8BMgBEGQBmogFSAOQgGGIA5CClQiAa2Ep0HzgMCAAGqtQgFCAiABG0L3+bzCCBDGgICAACAEIAQpA6AGIgo3A+gTIAQgBCkDmAYiBzcD4BMgBCAEKQOQBjcD2BMLAkAgCkIBUw0AIAcgCloNACAEKALYEyIjIAenakEKOgAAIAdCAXwhCCAEKALcEyEZDAILIAQgCjcDgBQgBCAHNwP4EyAEIAQpA9gTNwPwEyAEQfgFaiAVQY+EwIAArUIBQsHRrZELELmAgIAAIAQpA4gGIQogBCkDgAYhCCAEKAL8BSEZIAQoAvgFISMMAQsCQCAWUA0AIACtIBZCARDKgICAABoLIARB8BBqENKAgIAAAkAgGUEBcUUNAEIGIRtBACEAIAQpA9AQIgdCOIhCH4MgBCkDyBAgB0KAgICAgICAgKB/UyIBG0J8fCEHIARBwBBqIAQoAsAQIAEbIgtBAWohIyALQQJqISICQANAIARB6AVqQgBCBUIAQghCsdHD7A4QtICAgAAgBCkD8AUhDCAEKQPoBSIIpyIBIA39CwMgIAEgDf0LAxAgASAN/QsDACAEQdgFakIAQgVCAEIIQrHRw+wOELSAgIAAIAQpA+AFIQogBCkD2AUiH6ciASAN/QsDICABIA39CwMQIAEgDf0LAwACQAJAAkAgB0ICVg0AAkACQAJAIAenDgMCAQACC0IFISAgIjUAAEIghiALNQAAhCIWQsPYlZPXzNy04wBRDQMgFkLL3KW7lu2ZtPQAUg0CQgghFkIGIRpCECEeQgkhJkIRISdCBCEoQgMhKUILISpCDCErQgUhLEIJIS0MBAsgIzUAAEIghiALNQAAhELS3p2r9+3ZuuUAUg0BQg8hFkIJIRpCCyEeQhIhJkIKIShCBiEsQgUhKUIHISpCDSEgQgghK0INISdCCiEtDAMLIAsoAABBzcKdqwZHDQBCCSEWQg4hLUISIRpCCyEmQgUhKEIKISxCDSEpQgYhKkIHISdCBCErQgchIEIKIR4MAgsgH0L/////D4MgCkIIEMqAgIAAGiAIQv////8PgyAMQggQyoCAgAAaDAMLQgohFkIRIS1CDSEeQgshJ0IGIShCDCEsQgghKUIJISpCByErQgkhJkIMIRoLIARByAVqQgBCBUIAQghCsdHD7A4QtICAgAAgBCkD0AUhLiAEKQPIBSIvpyIBICs3AwAgAUEoaiAoNwMAIAFBIGogLDcDACABQRhqICk3AwAgAUEQaiAqNwMAIAFBCGogIDcDACAIQv////8PgyAMQggQyoCAgAAaIARBuAVqQgBCBUIAQghCsdHD7A4QtICAgAAgBCkDwAUhDCAEKQO4BSIIpyIDICc3AwAgA0EoaiAWNwMAIANBIGogLTcDACADQRhqIBo3AwAgA0EQaiAeNwMAIANBCGogJjcDACAfQv////8PgyAKQggQyoCAgAAaIAEgAGopAwAhCiAvQv////8PgyAuQggQyoCAgAAaIAMgAGopAwAhHyAIQv////8PgyAMQggQyoCAgAAaIBAgAGopAwAiDCAKVA0BIAwgH1YNASAAQQhqIQAgG0J/fCIbUA0CDAALCyASQv////8PgyARQggQyoCAgAAaIBCtIA9CCBDKgICAABoCQCAEKQO4ECIHQgFTDQAgBDUCqBAgBxC3gICAABoLAkAgBCkD0BAiB0IBUw0AIAQ1AsAQIAcQt4CAgAAaC0IAIQpCDSEIQQAhGUH2g8CAACEjIAQpA+gQIgdCAVMNASAENQLYECAHELeAgIAAGgwBC0F+QfOAwIAAayEBQgIhDEIDIQhCASEHAkACQAJAAkADQCAEQaAFaiAMQgAgCCIKQgAQjYCAgAAgBCkDqAVQRQ0DIARBkAVqIAQpA6AFQgGIQn98QgBCMkIAEI2AgIAAIAQpA5gFUEUNAiAEKQOQBSAYVg0BIAFBfmohASAHQgN8IQggCiEMIAdCAXwiB0J+Ug0AC0Hg6NbIBUG/AhCmgICAAAALIARBgAVqQgBCBUIAQghCwdGtkQsQtICAgAAgBCkDiAUhDCAEKQOABSIKpyIDQgo3AwAgA0EoakIFNwMAIANBIGpCBTcDACADQRhqQgQ3AwAgA0EQakIJNwMAIANBCGpCBjcDACAEQfAEakIAQgVCAEIIQsHRrZELELSAgIAAIAQpA/gEIQggBCkD8AQiH6ciIUICNwMAICFBKGpCADcDACAhQSBqQgE3AwAgIUEYakIANwMAICFBEGpCAjcDACAhQQhqQgE3AwACQAJAIBlBAXFFDQAgCkL/////D4MgDEIIEMqAgIAAGgJAAkACQCAEKQPQECIMQjiIQh+DIAQpA8gQIAxCgICAgICAgICgf1MbQnx8IgpCAlYNAAJAAkACQCAKpw4DAQACAQsgBEHAEGogBCgCwBAgDEKAgICAgICAgKB/UxsiAygAAEHS3p2rB3MgA0EEai0AAEHlAHNyDQJCACEMQgIhCkIBIRtCASEgQgEhFkIBIR4MBAsgBEHAEGogBCgCwBAgDEKAgICAgICAgKB/UxsoAABBzcKdqwZHDQFCAiEMQgEhCkIAIRtCASEgQgIhFgwCCyAEQcAQaiAEKALAECAMQoCAgICAgICAoH9TGyIDKAAAQcPYlZMHcyADQQRqLwAAQenGAXNyDQBCACEeQgIhFkIBIRtCASEKQgEhIEIBIQwMAgtCACEMQgEhCkICIRtCAiEgQgEhFgtCACEeCyAEQeAEakIAQgVCAEIIQq2u+7IKELSAgIAAIAQpA+gEIRogBCgC4AQiISAbNwMAICFBKGogHjcDACAhQSBqIBY3AwAgIUEYaiAMNwMAICFBEGogIDcDACAhQQhqIAo3AwAgH0L/////D4MgCEIIEMqAgIAAGgwBCyAQrSAPQggQyoCAgAAaIAghGiADIRAgDCEPC0IFIR9CACEMIARB0ARqQgBCBUIAQhhCwdGtkQsQtICAgAAgBCkD2AQhCCAEKALQBCIDQgA3AxAgA0IDNwMIIANBADYCBCADQaGAwIAANgIAIANBiAFqQgA3AwAgA0GAAWpCAzcDACADQfwAakEANgIAIANB+ABqQaWAwIAANgIAIANB8ABqQgA3AwAgA0HoAGpCAzcDACADQeQAakEANgIAIANB4ABqQZ2AwIAANgIAIANB2ABqQgA3AwAgA0HQAGpCAzcDACADQcwAakEANgIAIANByABqQZWAwIAANgIAIANBwABqQgA3AwAgA0E4akIDNwMAIANBNGpBADYCACADQTBqQZmAwIAANgIAIANBKGpCADcDACADQSBqQgM3AwAgA0EcakEANgIAIANBGGpBkYDAgAA2AgAgBCAINwPIDiAEQgY3A8AOIARBADYCvA4gBCADNgK4DiAEQZCEwIAANgLYEyAEIA39CwLcEyAEQQA2AuwTIARBuARqIBRBhITAgACtQgxCwdGtkQsQuYCAgAAgBEIANwOwDiAEQgU3A6gOIARBADYCpA4gBEHwg8CAADYCoA4gBCkDyAQhCiAEKQPABCEIIAQoArwEIRkgBCgCuAQhIwJAIAQpA+gQIhtCOIhCH4MgBCkD4BAgG0KAgICAgICAgKB/UyIDGyIgUA0AIARCADcDgBQgBEIFNwP4EyAEQQA2AvQTIARB8IPAgAA2AvATIARBoARqIBUgBEHYEGogBCgC2BAgAxutICBC3aW1vw4QxoCAgAAgBCAEKQOwBCIMNwOwDiAEIAQpA6gEIh83A6gOIAQgBCkDoAQ3A6AOIAQpA+gQIRsLAkAgG0IBUw0AIAQ1AtgQIBsQt4CAgAAaIAQpA6gOIR8gBCkDsA4hDAsCQAJAIAxCAVMNACAfIAxaDQAgBCgCoA4iAyAfp2pBCjoAACAfQgF8IR8MAQsgBCAMNwPQEyAEIB83A8gTIAQgBCkDoA43A8ATIARBiARqIARBwBNqrUGPhMCAAK1CAULB0a2RCxC5gICAACAEIAQpA5gEIgw3A7AOIAQgBCgCjAQ2AqQOIAQgBCgCiAQiAzYCoA4gBCkDkAQhHwsgBCAfNwOoDgJAIAxCOIhCH4MgHyAMQoCAgICAgICAoH9TIgAbIgxQDQAgBEGgDmogAyAAGyEDAkAgCkIBUw0AICNFDQAgCiAIVA0AIAwgCiAIfVYNAAJAIAynIgBFDQAgIyAIp2ogAyAA/AoAAAsgDCAIfCEIDAELIAQgCjcDuBMgBCAINwOwEyAEIBk2AqwTIAQgIzYCqBMgBEHwA2ogBEGoE2qtIAOtIAxCwdGtkQsQxoCAgAAgBCkDgAQhCiAEKQP4AyEIIAQoAvQDIRkgBCgC8AMhIwsCQCAEKQOwDiIMQgFTDQAgBDUCoA4gDBC3gICAABoLQgAhDCAEQgA3A5gOQgYhHyAEQgY3A5AOIARBADYCjA4gBEHeg8CAADYCiA4CQCAEKQPQECIbQjiIQh+DIAQpA8gQIBtCgICAgICAgICgf1MiAxsiIFANACAEQgA3A4AUIARCBjcD+BMgBEEANgL0EyAEQd6DwIAANgLwEyAEQdgDaiAVIARBwBBqIAQoAsAQIAMbrSAgQt2ltb8OEMaAgIAAIAQgBCkD6AMiDDcDmA4gBCAEKQPgAyIfNwOQDiAEIAQpA9gDNwOIDiAEKQPQECEbCwJAIBtCAVMNACAENQLAECAbELeAgIAAGiAEKQOQDiEfIAQpA5gOIQwLAkACQCAMQgFTDQAgHyAMWg0AIAQoAogOIgMgH6dqQQo6AAAgH0IBfCEfDAELIAQgDDcDoBMgBCAfNwOYEyAEIAQpA4gONwOQEyAEQcADaiAEQZATaq1Bj4TAgACtQgFCwdGtkQsQuYCAgAAgBCAEKQPQAyIMNwOYDiAEIAQoAsQDNgKMDiAEIAQoAsADIgM2AogOIAQpA8gDIR8LIAQgHzcDkA4CQCAMQjiIQh+DIB8gDEKAgICAgICAgKB/UyIAGyIMUA0AIARBiA5qIAMgABshAwJAICNFDQAgCkIBUw0AIAogCFQNACAMIAogCH1WDQACQCAMpyIARQ0AICMgCKdqIAMgAPwKAAALIAwgCHwhCAwBCyAEIAo3A4gTIAQgCDcDgBMgBCAZNgL8EiAEICM2AvgSIARBqANqIARB+BJqrSADrSAMQsHRrZELEMaAgIAAIAQpA7gDIQogBCkDsAMhCCAEKAKsAyEZIAQoAqgDISMLAkAgBCkDmA4iDEIBUw0AIAQ1AogOIAwQt4CAgAAaCwJAAkACQCAEKQO4ECIMQjiIQh+DIAQpA7AQIAxCgICAgICAgICgf1MiAxsiH1ANACAEQgA3A4AUIARCCDcD+BMgBEEANgL0EyAEQc2DwIAANgLwEyAEQZADaiAVIARBqBBqIAQoAqgQIAMbrSAfQt2ltb8OEMaAgIAAIAQgBCkDoAMiDDcDgA4gBCAEKQOYAyIfNwP4DSAEIAQpA5ADNwPwDQJAIAQpA7gQIhtCAVMNACAENQKoECAbELeAgIAAGiAEKQOADiEMIAQpA/gNIR8LAkACQCAMQgFTDQAgHyAMWg0AIAQoAvANIgMgH6dqQQo6AAAgH0IBfCEfDAELIAQgDDcD8BIgBCAfNwPoEiAEIAQpA/ANNwPgEiAEQfgCaiAEQeASaq1Bj4TAgACtQgFCwdGtkQsQuYCAgAAgBCAEKQOIAyIMNwOADiAEIAQoAvwCNgL0DSAEIAQoAvgCIgM2AvANIAQpA4ADIR8LIAQgHzcD+A0CQCAMQjiIQh+DIB8gDEKAgICAgICAgKB/UyIAGyIMUA0AIARB8A1qIAMgABshAwJAICNFDQAgCkIBUw0AIAogCFQNACAMIAogCH1WDQACQCAMpyIARQ0AICMgCKdqIAMgAPwKAAALIAwgCHwhCAwBCyAEIAo3A9gSIAQgCDcD0BIgBCAZNgLMEiAEICM2AsgSIARB4AJqIARByBJqrSADrSAMQsHRrZELEMaAgIAAIAQpA/ACIQogBCkD6AIhCCAEKALkAiEZIAQoAuACISMLIAQpA4AOIgxCAVMNAiAEQfANaiEDDAELIAxCAVMNASAEQagQaiEDCyADNQIAIAwQt4CAgAAaCyAEQgA3A+gNIARCAzcD4A0gBEEANgLcDSAEQeWDwIAANgLYDQJAAkAgGELkAFQNACAEQdgNaiAYEMKAgIAAGiAEKQPoDSEMIAQpA+ANIRgMAQsgBEIANwOAFCAEQgM3A/gTIARBADYC9BMgBEHlg8CAADYC8BMgBEHIAmogFSAYQgGGIBhCClQiA62Ep0HzgMCAAGqtQgFCAiADG0L3+bzCCBDGgICAACAEIAQpA9gCIgw3A+gNIAQgBCkD0AIiGDcD4A0gBCAEKQPIAjcD2A0LAkACQCAMQgFTDQAgGCAMWg0AIAQoAtgNIgMgGKdqQQo6AAAgGEIBfCEYDAELIAQgDDcDwBIgBCAYNwO4EiAEIAQpA9gNNwOwEiAEQbACaiAEQbASaq1Bj4TAgACtQgFCwdGtkQsQuYCAgAAgBCAEKQPAAiIMNwPoDSAEIAQoArQCNgLcDSAEIAQoArACIgM2AtgNIAQpA7gCIRgLIAQgGDcD4A0CQCAMQjiIQh+DIBggDEKAgICAgICAgKB/UyIAGyIMUA0AIARB2A1qIAMgABshAwJAICNFDQAgCkIBUw0AIAogCFQNACAMIAogCH1WDQACQCAMpyIARQ0AICMgCKdqIAMgAPwKAAALIAwgCHwhCAwBCyAEIAo3A6gSIAQgCDcDoBIgBCAZNgKcEiAEICM2ApgSIARBmAJqIARBmBJqrSADrSAMQsHRrZELEMaAgIAAIAQpA6gCIQogBCkDoAIhCCAEKAKcAiEZIAQoApgCISMLAkAgBCkD6A0iDEIBUw0AIAQ1AtgNIAwQt4CAgAAaCyAEQgA3A9ANIARCBjcDyA0gBEEANgLEDSAEQemDwIAANgLADQJAAkAgB0LkAFQNACAEQcANaiAHEMKAgIAAGiAEKQPQDSEMIAQpA8gNIRgMAQsgBEIANwOAFCAEQgY3A/gTIARBADYC9BMgBEHpg8CAADYC8BMgBEGAAmogFSAHQgpUIgMgAWutQgFCAiADG0L3+bzCCBDGgICAACAEIAQpA5ACIgw3A9ANIAQgBCkDiAIiGDcDyA0gBCAEKQOAAjcDwA0LAkACQCAMQgFTDQAgGCAMWg0AIAQoAsANIgEgGKdqQQo6AAAgGEIBfCEYDAELIAQgDDcDkBIgBCAYNwOIEiAEIAQpA8ANNwOAEiAEQegBaiAEQYASaq1Bj4TAgACtQgFCwdGtkQsQuYCAgAAgBCAEKQP4ASIMNwPQDSAEIAQoAuwBNgLEDSAEIAQoAugBIgE2AsANIAQpA/ABIRgLIAQgGDcDyA0CQCAMQjiIQh+DIBggDEKAgICAgICAgKB/UyIDGyIMUA0AIARBwA1qIAEgAxshAQJAICNFDQAgCkIBUw0AIAogCFQNACAMIAogCH1WDQACQCAMpyIDRQ0AICMgCKdqIAEgA/wKAAALIAwgCHwhCAwBCyAEIAo3A/gRIAQgCDcD8BEgBCAZNgLsESAEICM2AugRIARB0AFqIARB6BFqrSABrSAMQsHRrZELEMaAgIAAIAQpA+ABIQogBCkD2AEhCCAEKALUASEZIAQoAtABISMLAkAgBCkD0A0iDEIBUw0AIAQ1AsANIAwQt4CAgAAaCyAXQgGGIRYgB0J/fCEbIARB8BNqQQRyISUgBEGoDWpBBHIhIiAEQaARaq0hJiAEQbgRaq0hHiAEQdARaq0hICAhIQMgECEAQQAhC0IAIQwDQCAEQcABaiADKQMAQgAgG0IAEI2AgIAAAkACQAJAAkACQAJAAkACQAJAIAQpA8gBUEUNACAAKQMAIgcgBCkDwAF8IhggB1QNASAYIBMpAwB8IgcgGFQNAgJAIAxCAlYNAAJAAkAgDKcOAwACAQALIBdCf1cNBSAHIBZ8IhggB1QNBiAYIQcMAQsgByAXfCIYIAdUDQYgGCEHCyAMIAQpA8AOWg0GICIgDf0LAgAgIkEANgIQIARBkITAgAA2AqgNAkAgBCgCuA4gC2oiAUEQaikDACIYQjiIQh+DIAFBCGopAwAgGEKAgICAgICAgKB/UyIkGyIYQgBSDQBBACEkQZCEwIAAIQFCACEfQgAhGAwICyABKAIAIRwgJSAN/QsCACAlQQA2AhAgBEGQhMCAADYC8BMgBEGoAWogFSABIBwgJButIBhC3aW1vw4QxoCAgAAgBCAEKQO4ASIYNwO4DSAEIAQpA7ABIh83A7ANIAQgBCgCrAEiJDYCrA0gBCAEKAKoASIBNgKoDSAYQgFTDQcgHyAYWg0HIAEgH6dqQSA6AAAgH0IBfCEfDAgLQeDo1sgFQcgDEKaAgIAAAAtB4OjWyAVBxAMQpoCAgAAAC0Hg6NbIBUHDAxCmgICAAAALQeDo1sgFQdsDEKaAgIAAAAtB4OjWyAVB2QMQpoCAgAAAC0Hg6NbIBUHlAxCmgICAAAALQeDo1sgFQeoDEKeAgIAAAAsgBCAYNwPgESAEIB83A9gRIAQgJDYC1BEgBCABNgLQESAEQZABaiAgQfSDwIAArUIBQsHRrZELELmAgIAAIAQgBCkDoAEiGDcDuA0gBCAEKAKUASIkNgKsDSAEIAQoApABIgE2AqgNIAQpA5gBIR8LIAQgHzcDsA0CQAJAIAdC5ABUDQAgBEGoDWogBxDCgICAABogBCkDsA0hGAwBCyAHQgGGIAdCClQiHK2Ep0HzgMCAAGohHUIBQgIgHBshBwJAIBhCAVMNACABRQ0AIBggH1QNACAHIBggH31WDQACQCAHpyIkRQ0AIAEgH6dqIB0gJPwKAAALIAQgHyAHfCIYNwOwDQwBCyAEIBg3A4AUIAQgHzcD+BMgBCAkNgL0EyAEIAE2AvATIARB+ABqIBUgHa0gB0L3+bzCCBDGgICAACAEIAQpA4gBNwO4DSAEIAQpA4ABIhg3A7ANIAQgBCkDeDcDqA0LAkACQCAEKQO4DSIHQgFTDQAgGCAHWg0AIAQoAqgNIgEgGKdqQQo6AAAgGEIBfCEYDAELIAQgBzcDyBEgBCAYNwPAESAEIAQpA6gNNwO4ESAEQeAAaiAeQY+EwIAArUIBQsHRrZELELmAgIAAIAQgBCkDcCIHNwO4DSAEIAQoAmQ2AqwNIAQgBCgCYCIBNgKoDSAEKQNoIRgLIAQgGDcDsA0CQCAHQjiIQh+DIBggB0KAgICAgICAgKB/UyIkGyIHUA0AIARBqA1qIAEgJBshAQJAIApCAVMNACAjRQ0AIAogCFQNACAHIAogCH1WDQACQCAHpyIkRQ0AICMgCKdqIAEgJPwKAAALIAcgCHwhCAwBCyAEIAo3A7ARIAQgCDcDqBEgBCAZNgKkESAEICM2AqARIARByABqICYgAa0gB0LB0a2RCxDGgICAACAEKQNYIQogBCkDUCEIIAQoAkwhGSAEKAJIISMLAkAgBCkDuA0iB0IBUw0AIAQ1AqgNIAcQt4CAgAAaCyADQQhqIQMgAEEIaiEAIBNBCGohEyALQRhqIQsgDEIBfCIMQgZRDQMMAAsLQeDo1sgFQbcCEKaAgIAAAAtB4OjWyAVBuwIQpoCAgAAACyAEQbgOahDSgICAACAhrSAaQggQyoCAgAAaIBCtIA9CCBDKgICAABogEkL/////D4MgEUIIEMqAgIAAGiAEQgA3A6ANIARCBzcDmA0gBEEANgKUDSAEQdaDwIAANgKQDQJAAkAgDkLkAFQNACAEQZANaiAOEMKAgIAAGiAEKQOgDSEHIAQpA5gNIQwMAQsgBEIANwOAFCAEQgc3A/gTIARBADYC9BMgBEHWg8CAADYC8BMgBEEwaiAVIA5CAYYgDkIKVCIBrYSnQfOAwIAAaq1CAUICIAEbQvf5vMIIEMaAgIAAIAQgBCkDQCIHNwOgDSAEIAQpAzgiDDcDmA0gBCAEKQMwNwOQDQsCQAJAIAdCAVMNACAMIAdaDQAgBCgCkA0iASAMp2pBCjoAACAMQgF8IQwMAQsgBCAHNwOAFCAEIAw3A/gTIAQgBCkDkA03A/ATIARBGGogFUGPhMCAAK1CAULB0a2RCxC5gICAACAEIAQpAygiBzcDoA0gBCAEKAIcNgKUDSAEIAQoAhgiATYCkA0gBCkDICEMCyAEIAw3A5gNAkAgB0I4iEIfgyAMIAdCgICAgICAgICgf1MiAxsiB1ANACAEQZANaiABIAMbIQECQCAjRQ0AIApCAVMNACAKIAhUDQAgByAKIAh9Vg0AAkAgB6ciA0UNACAjIAinaiABIAP8CgAACyAHIAh8IQgMAQsgBCAKNwOYESAEIAg3A5ARIAQgGTYCjBEgBCAjNgKIESAEIARBiBFqrSABrSAHQsHRrZELEMaAgIAAIAQpAxAhCiAEKQMIIQggBCgCBCEZIAQoAgAhIwsgBCkDoA0iB0IBUw0AIAQ1ApANIAcQt4CAgAAaCyAEIAo3A4AUIAQgCDcD+BMgBCAZNgL0EyAEICM2AvATAkAgBCkDsAkiB0IBUw0AIAQ1AqAJIAcQt4CAgAAaCwJAIAkgCkI4iEIfgyAIIApCgICAgICAgICgf1MiARsiCCAJIAhUGyIMUA0AIARB8BNqICMgARshAEIAIRgCQCAMQhBUDQAgACACa0FwSw0AIAAhASACIQMgDELw////B4MiGCEHA0AgAyAB/QAAAP0LAAAgAUEQaiEBIANBEGohAyAHQnB8IgdCAFINAAsgDCAYUQ0BCyAYIR8CQCAMQgODIgdQDQAgGCAHfCEfIAAgGKciA2ohASACIANqIQMDQCADIAEtAAA6AAAgAUEBaiEBIANBAWohAyAHQn98IgdCAFINAAsLIBggDH1CfFYNACAMIB99IQcgH6chCwNAIAIgC2oiASAAIAtqIgMtAAA6AAAgAUEBaiADQQFqLQAAOgAAIAFBAmogA0ECai0AADoAACABQQNqIANBA2otAAA6AAAgAkEEaiECIABBBGohACAHQnx8IgdCAFINAAsLAkAgCkIBUw0AICOtIAoQt4CAgAAaCwJAQQAoAtiLwIAARQ0AIAYQrYCAgAAgBQ0AEK6AgIAACyAEQcAIahCwgICAAAJAQQApA5COwIAAIAQpA7gIIgdRDQBBACAHNwOQjsCAAAsgBEGQFGokgICAgAAgCKcLXgIBfwF+I4CAgIAAQRBrIgYkgICAgAAgBiABIAIgAyAEIARCACAEfYMiB0IQIAdCEFYbIgdCwAAgB0LAAFQbIAUQtYCAgAAgACAG/QADAP0LAwAgBkEQaiSAgICAAAvFAgICfgJ/AkACQAJAIAJC////////P1oNAEIEIQcCQCACQgRUDQBC////////P0IBQsAAIAJ5fYYgAkL///////8fVhshBwsgBFANAiAHIASEQv////8PVg0CAkACQAJAAkAgByAEfiIIQhlaDQBCACEHDAELAkAgCEI5Wg0AQgEhBwwBCyAIQoAgVg0FIAinQX9qQQV2Qf8AcSIJQdyEwIAAai0AACEKIAkNASAKrSEHC0IgIAeGIQcMAQsgCkEBdEGchMCAAGozAQAhBwsCQCAHQnh8IgggB1gNAEHV0KrmAkHLABCmgICAAAALIAQgBEJ/fINQDQEgCKcgBKdurSEHDAILQQcgBhCRgICAAAALIAggBHqIIQcLIAEgAyAEIAJ+IAcgBCAEIAUgBiAEELaAgIAAIQQgACAHNwMIIAAgBDcDAAu7AgECfwJAAkACQAJAAkAgAFAiCQ0AIAFQDQACQAJAIAZCEFYNACADIAGEIAWEQoCAgIAQVA0BCyADIAUgBiAHEMiAgIAAIQYMAgtBACkDyIvAgAAiAUEAKQOIicCAAFoNA0EAIAFCAXw3A8iLwIAAIACnQX8gBSADfiIBQgh8IgWnIAVC/////wdWGxCMgICAACIJRQ0EIAkgAadqQgA3AABBAEEAKQPQi8CAACAFfDcD0IvAgAAgCa0PCyADIAUgBiAHEMiAgIAAIQYgCQ0BCwJAIAIgBSADfiIDIAIgA1QbIgMgAyAFIAF+IgUgAyAFVBsgAVAiCRsiBVANACAFpyIKRQ0AIAanIACnIAr8CgAACyAJDQAgAKcQioCAgAALIAYPC0ELIAcQkYCAgAAAC0EHIAcQkYCAgAAACzQAAkACQCAAUA0AIAFCAFcNACAAQgeDUEUNASAApxCKgICAAAtBAA8LQRNCABCRgICAAAAL1gEBA38jgICAgABBMGsiBySAgICAAAJAAkAgAkIAUg0AIAcgBCAFIAYQzoCAgAAgBykDECECIAcpAwghBiAHKAIEIQggBygCACEJDAELIAdBGGogASACIAQgBSAGEMSAgIAAIAcpAyghAiAHKQMgIQYgBygCHCEIIAcoAhghCQsCQAJAIAFQDQAgA0IBUw0AIAFCB4NQRQ0BIAGnEIqAgIAACyAAIAk2AgAgACAINgIEIAAgBjcDCCAAIAI3AxAgB0EwaiSAgICAAA8LQRNCABCRgICAAAALzAQDAn8CfgN/I4CAgIAAQSBrIgUkgICAgAACQAJAAkAgAaciBkEQaikAACIHQoCAgICAgICAoH9TDQAgBkEIaikAACEIIAYpAAAhAQwBCyAHQjiIQh+DIghCF1YNACADQhcgCH1WDQAgCCABfCEBAkACQAJAIANCD1YNAAJAIANCB1gNACABpyIJIAKnIgopAAA3AAAgCSADp0F4aiILaiAKIAtqKQAANwAADAMLIANCA1YNASADUA0CIAGnIgkgAqciCi0AADoAACADQgFRDQIgCUEBaiAKQQFqLQAAOgAAIANCAlENAiAJQQJqIApBAmotAAA6AAAMAgsgAaciCSACpyIKKQAANwAAIAlBCGogCkEIaikAADcAACAJIAOnQXhqIgtqIAogC2opAAA3AAAMAQsgAaciCSACpyIKKAAANgAAIAkgA6dBfGoiC2ogCiALaigAADYAAAtCACAGQQhqKQAAIAggA3xCOIZCgICAgICAgICAf4QiA0L//////////59/ViAGKQAAIghQcSIJGyEBAkACQCADQoCAgICAgICAoH9UDQAgAUKAgICACFoNAQtBj4TAgAAgCKcgCRshC0EAIAhCIIinIAkbIQpCACAGQRBqKQAAQv//////////AIMgA4QgCRshAwwCCwALIAVBCGogASAIIAcgAiADIAQQuICAgAAgBSkDGCEDIAUpAxAhASAFKAIMIQogBSgCCCELCyAAIAs2AgAgACAKNgIEIAAgATcDCCAAIAM3AxAgBUEgaiSAgICAAAufBgQCfwJ+AX8BfgJAAkAgAyACVA0AIAMgAVYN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DhCRgICAAAALQbCt/KkHQbgBEKqAgIAAAAtBCkLh2vjTDhCRgICAAAALQQRC4dr40w4QkYCAgAAAC74IAwF/An4EfyOAgICAAEEQayIGJICAgIAAAkACQAJAAkACQCACQv///////z9WDQAgBEKAgICAgIDAACACfVoNAAJAIAQgAnwiB0J/fEIXWg0AIAEgAiADQgAgB0IIIAdCCFQbEMWAgIAAIQVCACEEQgAhCAJAIAdCCVQNACABIAIgA0IIIAdCECAHQhBUG0J4fBDFgICAACEEAkAgB0IRWg0AQgAhCAwBCyABIAIgA0IQIAdCcHwQxYCAgAAhCAtCACAEIAVQIAdCOIYgCIRCgICAgICAgICAf4QiB0L//////////59/VnEiCRshAgJAIAdCgICAgICAgICgf1QNACACQoCAgIAIWg0FC0IAIAcgCRshBAwFCyAGIAcgBRDNgICAACAGKQMIIQggBikDACEFAkAgAkIhVA0AIAKnIglFDQMgBacgAacgCfwKAAAMAwsCQCACQhBUDQAgBaciCSABpyIKKQAANwAAIAlBCGogCkEIaikAADcAACACpyELAkAgAkIYWA0AIAkgC0FwaiIMaiAKIAxqKQAANwAACyAJIAtBeGoiC2ogCiALaikAADcAAAwDCyACQgdWDQECQCACQgNWDQAgAlANAyAFpyIJIAGnIgotAAA6AAAgAkIBUQ0DIAlBAWogCkEBai0AADoAACACQgJRDQMgCUECaiAKQQJqLQAAOgAADAMLIAWnIgkgAaciCigAADYAACAJIAKnQXxqIgtqIAogC2ooAAA2AAAMAgtBByAFEJGAgIAAAAsgBaciCSABpyIKKQAANwAAIAkgAqdBeGoiC2ogCiALaikAADcAAAsCQAJAAkACQCAFIAJ8IgIgBVQNAAJAIARCIVQNACAEpyIJRQ0EIAKnIAOnIAn8CgAADAQLAkAgBEIQVA0AIAKnIgkgA6ciCikAADcAACAJQQhqIApBCGopAAA3AAAgBKchCwJAIARCGFgNACAJIAtBcGoiDGogCiAMaikAADcAAAsgCSALQXhqIgtqIAogC2opAAA3AAAMBAsgBEIHVg0CIARCA1YNASAEUA0DIAKnIgkgA6ciCi0AADoAACAEQgFRDQMgCUEBaiAKQQFqLQAAOgAAIARCAlENAyAJQQJqIApBAmotAAA6AAAMAwtBpq2c2wNBLRCmgICAAAALIAKnIgkgA6ciCigAADYAACAJIASnQXxqIgtqIAogC2ooAAA2AAAMAQsgAqciCSADpyIKKQAANwAAIAkgBKdBeGoiC2ogCiALaikAADcAAAtCACAIIAVQIAhC//////////+ff1VxIgkbIQRCACAHIAkbIQIgCEKAgICAgICAgKB/Uw0BIAJC/////wdWIARC/////wdVckUNAQsACyAAIAQ3AxAgACACNwMIIABBj4TAgAAgBacgCRs2AgAgAEEAIAVCIIinIAkbNgIEIAZBEGokgICAgAALzwcCAX8DfgJAAkACQAJAAkACQAJAAkAgASADVg0AIAMgAX0hAwJAIARCCFQNACACpyADp2opAAAPCwJAIARQRQ0AQgAPCyACpyEFAkAgBEIEVA0AIAUgA6dqNQAAIAQgA3ynIAVqQXxqNQAAIARCA4ZCYHyGhA8LIAUgA6dqIgUxAAAhAyAEQn58IgRCAVYNAQJAAkAgBKcOAgEAAQsgBUEBajEAAEIIhiAFQQJqMQAAQhCGhCADhA8LIAVBAWoxAABCCIYgA4QPCwJAIAQgA3wiBiABVg0AAkAgBEIIVA0AIACnIAOnaikAAA8LAkAgBFBFDQBCAA8LIACnIQUCQCAEQgRUDQAgBkJ9fCICQgBRDQMgBkJ8fCIBQgJ8IgAgAVQNBCABQgN8IgYgAVQNBSAFIAOnajUAACAFIAKnajEAAEIIhiAFIAGnajEAAIQgBSAAp2oxAABCEIaEIAUgBqdqMQAAQhiGhCAEQgOGQmB8hoQPCyAFIAOnaiIFMQAAIQMgBEJ+fCIEQgFWDQECQAJAIASnDgIBAAELIAVBAWoxAABCCIYgBUECajEAAEIQhoQgA4QPCyAFQQFqMQAAQgiGIAOEDwsCQAJAIAEgA30iBkIIVA0AIACnIAOnaikAACEBDAELIACnIQUCQCAGQgRUDQAgAUJ9fCIAQgBRDQYgAUJ8fCIBQgJ8IgcgAVQNByABQgN8IgggAVQNCCAFIAOnajUAACAFIACnajEAAEIIhiAFIAGnajEAAIQgBSAHp2oxAABCEIaEIAUgCKdqMQAAQhiGhCAGQgOGQmB8hoQhAQwBCyAFIAOnaiIFMQAAIQEgBkJ+fCIDQgFWDQACQAJAIAOnDgIBAAELIAVBAWoxAABCCIYgBUECajEAAEIQhoQgAYQhAQwBCyAFQQFqMQAAQgiGIAGEIQELAkACQCAEIAZ9IgBCCFQNACACpykAACEDDAELQgAhAyAEIAZRDQAgAqchBQJAIABCBFQNACAFIACnakF8ajUAACAAQgOGQmB8hiAFNQAAhCEDDAELIAUxAAAhAyAAQn58IgRCAVYNAAJAAkAgBKcOAgEAAQsgBUEBajEAAEIIhiAFQQJqMQAAQhCGhCADhCEDDAELIAVBAWoxAABCCIYgA4QhAwsgAyAGQgOGhiABhCEDCyADDwtBgYeftAFBCxCmgICAAAALQYGHn7QBQRMQpoCAgAAAC0GBh5+0AUEbEKaAgIAAAAtBgYeftAFBCxCmgICAAAALQYGHn7QBQRMQpoCAgAAAC0GBh5+0AUEbEKaAgIAAAAvmBAMCfwN+BH8jgICAgABBMGsiBSSAgICAAAJAAkACQAJAAkACQCABpyIGQRBqKQAAIgdCAVMNACAHIAZBCGopAAAiCFQNACADIAcgCH1WDQAgBikAACIJUA0AAkAgA0IBUg0AIAmnIgogCKdqIAKnLQAAOgAAIAZBCGogCEIBfCIDNwAAIAdCgICAgAhaDQYgCUIgiKchBgwFCwJAIANCIVQNACAFQRhqIAEgCSAIIAcgAiADEMeAgIAAIAUpAyghByAFKQMgIQMgBSgCHCEGIAUoAhghCgwFCyAJIAh8IQECQCADQhBUDQAgAaciCiACpyILKQAANwAAIApBCGogC0EIaikAADcAACADpyEMAkAgA0IYWA0AIAogDEFwaiINaiALIA1qKQAANwAACyAKIAxBeGoiDGogCyAMaikAADcAAAwECyADQgdWDQIgA0IDVg0BIANQDQMgAaciCiACpyILLQAAOgAAIApBAWogC0EBai0AADoAACADQgJRDQMgCkECaiALQQJqLQAAOgAADAMLIAUgASACIAMgBBC5gICAACAFKQMQIQcgBSkDCCEDIAUoAgQhBiAFKAIAIQoMAwsgAaciCiACpyILKAAANgAAIAogA6dBfGoiDGogCyAMaigAADYAAAwBCyABpyIKIAKnIgspAAA3AAAgCiADp0F4aiIMaiALIAxqKQAANwAACyAGQQhqIAggA3wiAzcAACADIAeEQoCAgIAIWg0BIAlCIIinIQYgCachCgsgACAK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";
+  var cartCache = null;
+  function cartModule(){
+    if (!cartCache){
+      cartCache = WebAssembly.instantiate(htBytes(CART_WASM), {}).then(function(res){
+        var ex = res.instance.exports;
+        if (ex.__wasm_call_ctors) ex.__wasm_call_ctors();
+        return ex;
+      });
+    }
+    return cartCache;
+  }
+  function cartRun(text){
+    return cartModule().then(function(ex){
+      var enc = new TextEncoder(), dec = new TextDecoder();
+      var input = enc.encode(text == null ? "" : String(text));
+      var inLen = input.length;
+      var inPtr = ex.blood_alloc(Math.max(inLen,1), 1);
+      new Uint8Array(ex.memory.buffer).set(input, inPtr);
+      var cap = Math.max(65536, inLen*2);
+      var outPtr = ex.blood_alloc(cap, 1);
+      var full = ex.ht_run(inPtr, inLen, outPtr, cap);
+      if (full > cap){
+        cap = full;
+        outPtr = ex.blood_alloc(cap, 1);
+        full = ex.ht_run(inPtr, inLen, outPtr, cap);
+      }
+      var bytes = new Uint8Array(ex.memory.buffer).slice(outPtr, outPtr + full);
+      return dec.decode(bytes);
+    });
+  }
+
+  /* ---------------- Cartridge Loader: read a BLOODCART/1 trail ----------------
+     Read-only: one WebSocket to the cartridge layer's network (mainnet
+     live, testnet rehearsal), account_tx pages only.
+     Nothing is signed, nothing is submitted, and the signature typed into
+     the window is never logged, stored, or sent anywhere — it only derives
+     a decryption key in this page, through WebCrypto. */
+  /* Network profiles for the cartridge layer only. Mainnet is the live
+     configuration; testnet is the rehearsal profile, selected with
+     ?cartnet=testnet in the page address. Every other window keeps its
+     own network \u2014 this switch moves the cartridge layer alone. */
+  var CART_NETWORKS = {
+    mainnet: { label: "MAINNET", endpoint: "wss://s1.ripple.com:51233", house: "r4M9sHutau1nnSVcHAPp46paPLhZ3Usknx" },
+    testnet: { label: "TESTNET", endpoint: "wss://s.altnet.rippletest.net:51233", house: "rs7iab9KhD5FVVGF1unjgpT7f6xqyiSEnP" }
+  };
+  var CART_NETWORK = /[?&]cartnet=testnet\b/.test(window.location.search) ? CART_NETWORKS.testnet : CART_NETWORKS.mainnet;
+  var CART_ENDPOINT = CART_NETWORK.endpoint;
+  var CART_MEMO_TYPE = "424C4F4F44434152542F31"; /* hex of the ASCII string "BLOODCART/1" */
+  var CART_MAX_PAGES = 10;
+
+  function cartFetchEntries(address){
+    return new Promise(function(resolve, reject){
+      var found = [], settled = false, socket = null, page = 0;
+      var timer = setTimeout(function(){ fail(); }, 30000);
+      function cleanup(){
+        clearTimeout(timer);
+        if (socket){ try { socket.close(); } catch(e){} socket = null; }
+      }
+      function done(){
+        if (settled) return; settled = true; cleanup(); resolve(found);
+      }
+      function fail(){
+        if (settled) return; settled = true; cleanup(); reject(new Error("offline"));
+      }
+      function collect(result){
+        var txs = (result && result.transactions) || [];
+        txs.forEach(function(entry){
+          var tx = entry && (entry.tx || entry.tx_json);
+          if (!tx) return;
+          var ledger = entry.ledger_index != null ? entry.ledger_index : tx.ledger_index;
+          var memos = tx.Memos || [];
+          memos.forEach(function(wrap){
+            var memo = wrap && wrap.Memo;
+            if (!memo || !memo.MemoType || !memo.MemoData) return;
+            if (String(memo.MemoType).toUpperCase() !== CART_MEMO_TYPE) return;
+            found.push({ledger: Number(ledger) || 0, ord: found.length, data: String(memo.MemoData)});
+          });
+        });
+      }
+      function sendPage(marker){
+        page++;
+        var req = {id:"cart-tx-" + page, command:"account_tx", account:address,
+          ledger_index_min:-1, ledger_index_max:-1, limit:100, forward:false};
+        if (marker != null) req.marker = marker;
+        try { socket.send(JSON.stringify(req)); } catch(e){ fail(); }
+      }
+      try { socket = new WebSocket(CART_ENDPOINT); }
+      catch(e){ fail(); return; }
+      socket.onopen = function(){ sendPage(null); };
+      socket.onmessage = function(ev){
+        if (settled) return;
+        var msg;
+        try { msg = JSON.parse(ev.data); } catch(e){ return; }
+        if (!msg || typeof msg !== "object") return;
+        if (typeof msg.id !== "string" || msg.id.indexOf("cart-tx-") !== 0) return;
+        if (msg.status !== "success" || !msg.result){ done(); return; }
+        collect(msg.result);
+        var marker = msg.result.marker;
+        if (marker != null && page < CART_MAX_PAGES) sendPage(marker);
+        else done();
+      };
+      socket.onerror = function(){ fail(); };
+      socket.onclose = function(){ if (!settled) fail(); };
+    });
+  }
+
+  function cartHexBytes(hex){
+    if (typeof hex !== "string") return null;
+    var h = hex.trim();
+    if (!h || h.length % 2 !== 0 || /[^0-9a-fA-F]/.test(h)) return null;
+    var out = new Uint8Array(h.length / 2);
+    for (var i=0;i<out.length;i++) out[i] = parseInt(h.substr(i*2,2), 16);
+    return out;
+  }
+
+  /* Decrypt every entry in order and hand the joined records to the core.
+     Resolves {ok:false} on any failure; on success {ok:true, plains, sheet}. */
+  /* Decrypt every entry in order with a raw 32-byte key and hand the
+     joined records to the core. Resolves {ok:false} on any failure; on
+     success {ok:true, plains, sheet}. */
+  function cartOpenWithKey(entries, keyBytes){
+    if (!keyBytes || keyBytes.length !== 32 || !window.crypto || !crypto.subtle)
+      return Promise.resolve({ok:false});
+    return crypto.subtle.importKey("raw", keyBytes, {name:"AES-GCM"}, false, ["decrypt"]).then(function(key){
+      var plains = [];
+      var chain = Promise.resolve();
+      entries.forEach(function(en){
+        chain = chain.then(function(){
+          var env = cartHexBytes(en.data);
+          if (!env || env.length <= 12 + 16) throw new Error("envelope too short");
+          var iv = env.slice(0, 12), data = env.slice(12);
+          return crypto.subtle.decrypt({name:"AES-GCM", iv:iv}, key, data).then(function(pt){
+            plains.push(new TextDecoder().decode(pt));
+          });
+        });
+      });
+      return chain.then(function(){ return plains; });
+    }).then(function(plains){
+      var text = plains.join("\n") + "\n";
+      return cartRun(text).then(function(sheetText){
+        return {ok:true, plains:plains, sheet:sheetText};
+      });
+    }).catch(function(){
+      return {ok:false};
+    });
+  }
+
+  /* The legacy lab path (bloodcart-key/message-v1): the key is SHA-256
+     of the message signature's raw bytes. */
+  function cartOpen(entries, sigHex){
+    var sigBytes = cartHexBytes(sigHex == null ? "" : String(sigHex));
+    if (!sigBytes || !window.crypto || !crypto.subtle) return Promise.resolve({ok:false});
+    return crypto.subtle.digest("SHA-256", sigBytes).then(function(hash){
+      return cartOpenWithKey(entries, new Uint8Array(hash));
+    });
+  }
+
+  /* ---------------- Front door: the house API and plaintext trails (FORMAT v1.3) ----------------
+     New characters are written by the house as plaintext records on the
+     public ledger. Reading one needs no key and no proof; playing as one
+     needs the wallet proved in Xaman, which the house checks and turns
+     into a short-lived session this page holds in memory only. Every
+     house call carries the active cartridge network. */
+  var CART_HOUSE_BASE = "https://house.bloodgrimoire.com";
+  function cartHouseUrl(path){ return CART_HOUSE_BASE + path; }
+  function cartNetworkName(){ return CART_NETWORK === CART_NETWORKS.testnet ? "testnet" : "mainnet"; }
+  function cartHousePost(path, obj){
+    var body = {};
+    Object.keys(obj || {}).forEach(function(k){ body[k] = obj[k]; });
+    body.network = cartNetworkName();
+    return fetch(cartHouseUrl(path), {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    }).then(function(res){ return res.json(); }).catch(function(){
+      return {verdict:"error", reason:"the house did not answer"};
+    });
+  }
+  function cartHouseGet(path, params){
+    var qs = [];
+    Object.keys(params || {}).forEach(function(k){
+      qs.push(encodeURIComponent(k) + "=" + encodeURIComponent(params[k]));
+    });
+    qs.push("network=" + encodeURIComponent(cartNetworkName()));
+    return fetch(cartHouseUrl(path) + "?" + qs.join("&")).then(function(res){
+      return res.json();
+    }).catch(function(){
+      return {verdict:"error", reason:"the house did not answer"};
+    });
+  }
+
+  /* A plaintext trail: every entry's MemoData hex decodes to a JSON
+     record carrying seq and type. Returns the record-text lines, or
+     null when any entry is not plaintext (a legacy encrypted trail). */
+  function cartTryPlain(entries){
+    var plains = [];
+    for (var i = 0; i < entries.length; i++){
+      var bytes = cartHexBytes(entries[i].data);
+      if (!bytes) return null;
+      var text;
+      try { text = new TextDecoder().decode(bytes); } catch(e){ return null; }
+      var rec;
+      try { rec = JSON.parse(text); } catch(e){ return null; }
+      if (!rec || typeof rec !== "object" || rec.seq == null || rec.type == null) return null;
+      plains.push(text);
+    }
+    return plains.length ? plains : null;
+  }
+
+  /* Open a plaintext trail: no decryption — the decoded records go
+     straight to the cartridge core, exactly as the encrypted paths do
+     after decrypting. Resolves {ok:true, plains, sheet} or {ok:false}. */
+  function cartOpenPlain(entries){
+    var plains = cartTryPlain(entries);
+    if (!plains) return Promise.resolve({ok:false});
+    var text = plains.join("\n") + "\n";
+    return cartRun(text).then(function(sheetText){
+      return {ok:true, plains:plains, sheet:sheetText};
+    }).catch(function(){
+      return {ok:false};
+    });
+  }
+
+  /* ---------------- Key ceremony: the wallet is the key (FORMAT v1.2) ----------------
+     The ceremony derivation (bloodcart-key/ceremony-v1): the player signs
+     one fixed template transaction — sign-only, NEVER submitted — and the
+     cartridge key is SHA-256 of the TxnSignature bytes. Every template
+     field is fixed, the explicit Sequence 0 included, so the unsigned blob
+     is one fixed byte string per player and house, on any network.
+     Ed25519 signatures are deterministic, so re-running the ceremony
+     reproduces the identical key on demand. Nothing is saved; there is
+     nothing to lose.
+     The blob reader below is a small purpose-built STObject field walker,
+     not a full XRPL codec: it knows exactly the fields the template and
+     its signed form may carry, and refuses anything else. */
+  var CART_HOUSE_ADDRESS = CART_NETWORK.house; /* the house account of the active network profile */
+  var CART_CEREMONY_MEMO_TYPE = "424C4F4F44434152542D4B4559"; /* hex of the ASCII string "BLOODCART-KEY" */
+  var CART_CEREMONY_MEMO_DATA = "7631"; /* hex of the ASCII string "v1" */
+  var CART_B58_ALPHABET = "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz";
+  var CART_FIELD_NAMES = {
+    "1,2": "TransactionType", "2,2": "Flags", "2,4": "Sequence",
+    "6,1": "Amount", "6,8": "Fee", "7,3": "SigningPubKey",
+    "7,4": "TxnSignature", "8,1": "Account", "8,3": "Destination",
+    "15,9": "Memos", "14,10": "Memo", "7,12": "MemoType", "7,13": "MemoData"
+  };
+
+  function cartBytesHex(bytes){
+    var s = "";
+    for (var i = 0; i < bytes.length; i++){
+      var h = bytes[i].toString(16);
+      s += (h.length === 1 ? "0" : "") + h;
+    }
+    return s;
+  }
+  function cartBytesEq(a, b){
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function cartSha256(bytes){
+    return crypto.subtle.digest("SHA-256", bytes).then(function(h){ return new Uint8Array(h); });
+  }
+
+  /* Base58 (XRPL alphabet) decode. Returns the raw bytes, or null. */
+  function cartB58Decode(str){
+    if (typeof str !== "string" || !str) return null;
+    var zeros = 0;
+    while (zeros < str.length && str[zeros] === CART_B58_ALPHABET[0]) zeros++;
+    var bytes = [0];
+    for (var i = zeros; i < str.length; i++){
+      var v = CART_B58_ALPHABET.indexOf(str[i]);
+      if (v < 0) return null;
+      var carry = v;
+      for (var j = 0; j < bytes.length; j++){
+        carry += bytes[j] * 58;
+        bytes[j] = carry & 255;
+        carry >>= 8;
+      }
+      while (carry > 0){ bytes.push(carry & 255); carry >>= 8; }
+    }
+    var out = new Uint8Array(zeros + (str.length === zeros ? 0 : bytes.length));
+    for (var k = 0; k < bytes.length && str.length !== zeros; k++)
+      out[zeros + bytes.length - 1 - k] = bytes[k];
+    return out;
+  }
+
+  /* A classic address -> its 20-byte account ID, checksum verified. */
+  function cartAddressToId(address){
+    var raw = cartB58Decode(String(address == null ? "" : address).trim());
+    if (!raw || raw.length !== 25 || raw[0] !== 0) return Promise.resolve(null);
+    var body = raw.slice(0, 21), check = raw.slice(21);
+    return cartSha256(body).then(cartSha256).then(function(h){
+      for (var i = 0; i < 4; i++) if (h[i] !== check[i]) return null;
+      return body.slice(1);
+    }).catch(function(){ return null; });
+  }
+
+  /* RIPEMD-160, the small standard implementation, for account IDs. */
+  function cartRipemd160(msg){
+    var R1 = [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,7,4,13,1,10,6,15,3,12,0,9,5,2,14,11,8,3,10,14,4,9,15,8,1,2,7,0,6,13,11,5,12,1,9,11,10,0,8,12,4,13,3,7,15,14,5,6,2,4,0,5,9,7,12,2,10,14,1,3,8,11,6,15,13];
+    var R2 = [5,14,7,0,9,2,11,4,13,6,15,8,1,10,3,12,6,11,3,7,0,13,5,10,14,15,8,12,4,9,1,2,15,5,1,3,7,14,6,9,11,8,12,2,10,0,4,13,8,6,4,1,3,11,15,0,5,12,2,13,9,7,10,14,12,15,10,4,1,5,8,7,6,2,13,14,0,3,9,11];
+    var S1 = [11,14,15,12,5,8,7,9,11,13,14,15,6,7,9,8,7,6,8,13,11,9,7,15,7,12,15,9,11,7,13,12,11,13,6,7,14,9,13,15,14,8,13,6,5,12,7,5,11,12,14,15,14,15,9,8,9,14,5,6,8,6,5,12,9,15,5,11,6,8,13,12,5,12,13,14,11,8,5,6];
+    var S2 = [8,9,9,11,13,15,15,5,7,7,8,11,14,14,12,6,9,13,15,7,12,8,9,11,7,7,12,7,6,15,13,11,9,7,15,11,8,6,6,14,12,13,5,14,13,13,7,5,15,5,8,11,14,14,6,14,6,9,12,9,12,5,15,8,8,5,12,9,12,5,14,6,8,13,6,5,15,13,11,11];
+    var K1 = [0x00000000, 0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xA953FD4E];
+    var K2 = [0x50A28BE6, 0x5C4DD124, 0x6D703EF3, 0x7A6D76E9, 0x00000000];
+    function rol(x, n){ return ((x << n) | (x >>> (32 - n))) | 0; }
+    function f(j, x, y, z){
+      if (j < 16) return (x ^ y ^ z) | 0;
+      if (j < 32) return ((x & y) | (~x & z)) | 0;
+      if (j < 48) return ((x | ~y) ^ z) | 0;
+      if (j < 64) return ((x & z) | (y & ~z)) | 0;
+      return (x ^ (y | ~z)) | 0;
+    }
+    var total = msg.length;
+    var padded = new Uint8Array((((total + 8) >> 6) + 1) << 6);
+    padded.set(msg);
+    padded[total] = 0x80;
+    var bitLen = total * 8;
+    for (var i = 0; i < 4; i++) padded[padded.length - 8 + i] = (bitLen >>> (8 * i)) & 255;
+    for (var i2 = 0; i2 < 4; i2++) padded[padded.length - 4 + i2] = (Math.floor(bitLen / 4294967296) >>> (8 * i2)) & 255;
+    var h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+    var X = new Array(16);
+    for (var off = 0; off < padded.length; off += 64){
+      for (var w = 0; w < 16; w++)
+        X[w] = (padded[off + 4 * w] | (padded[off + 4 * w + 1] << 8) | (padded[off + 4 * w + 2] << 16) | (padded[off + 4 * w + 3] << 24)) | 0;
+      var al = h0, bl = h1, cl = h2, dl = h3, el = h4;
+      var ar = h0, br = h1, cr = h2, dr = h3, er = h4;
+      for (var j = 0; j < 80; j++){
+        var t = (rol((al + f(j, bl, cl, dl) + X[R1[j]] + K1[(j / 16) | 0]) | 0, S1[j]) + el) | 0;
+        al = el; el = dl; dl = rol(cl, 10); cl = bl; bl = t;
+        var t2 = (rol((ar + f(79 - j, br, cr, dr) + X[R2[j]] + K2[(j / 16) | 0]) | 0, S2[j]) + er) | 0;
+        ar = er; er = dr; dr = rol(cr, 10); cr = br; br = t2;
+      }
+      var tt = (h1 + cl + dr) | 0;
+      h1 = (h2 + dl + er) | 0;
+      h2 = (h3 + el + ar) | 0;
+      h3 = (h4 + al + br) | 0;
+      h4 = (h0 + bl + cr) | 0;
+      h0 = tt;
+    }
+    var out = new Uint8Array(20), hs = [h0, h1, h2, h3, h4];
+    for (var q = 0; q < 5; q++)
+      for (var b = 0; b < 4; b++) out[4 * q + b] = (hs[q] >>> (8 * b)) & 255;
+    return out;
+  }
+
+  /* The account ID a signing public key belongs to. */
+  function cartAccountId(pubKeyBytes){
+    return cartSha256(pubKeyBytes).then(function(h){ return cartRipemd160(h); });
+  }
+
+  /* ---- Template construction (the serialization writer) ---- */
+  function cartWriteFieldHeader(out, typeCode, fieldCode){
+    out.push(((typeCode < 16 ? typeCode << 4 : 0) | (fieldCode < 16 ? fieldCode : 0)) & 255);
+    if (typeCode >= 16) out.push(typeCode);
+    if (fieldCode >= 16) out.push(fieldCode);
+  }
+  function cartWriteLength(out, len){
+    if (len <= 192) out.push(len);
+    else if (len <= 12480){ var v = len - 193; out.push(193 + (v >> 8), v & 255); }
+    else if (len <= 918744){ var w = len - 12481; out.push(241 + (w >> 16), (w >> 8) & 255, w & 255); }
+    else throw new Error("field too long");
+  }
+  function cartWriteVL(out, typeCode, fieldCode, bytes){
+    cartWriteFieldHeader(out, typeCode, fieldCode);
+    cartWriteLength(out, bytes.length);
+    for (var i = 0; i < bytes.length; i++) out.push(bytes[i]);
+  }
+  function cartWriteU32(out, typeCode, fieldCode, value){
+    cartWriteFieldHeader(out, typeCode, fieldCode);
+    out.push((value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255);
+  }
+  function cartAmountBytes(drops){
+    var v = BigInt(drops) | (1n << 62n), out = new Uint8Array(8);
+    for (var i = 7; i >= 0; i--){ out[i] = Number(v & 255n); v >>= 8n; }
+    return out;
+  }
+  /* The unsigned ceremony template for one player and house, as bytes.
+     Field order is the canonical XRPL order: by type code, then field code. */
+  function cartCeremonyUnsigned(accountId, houseId){
+    var out = [], i;
+    cartWriteFieldHeader(out, 1, 2); out.push(0, 0);              /* TransactionType: Payment */
+    cartWriteU32(out, 2, 2, 2147483648);                          /* Flags: tfFullyCanonicalSig */
+    cartWriteU32(out, 2, 4, 0);                                   /* Sequence: 0 */
+    cartWriteFieldHeader(out, 6, 1);                              /* Amount: "1" */
+    var amt = cartAmountBytes(1); for (i = 0; i < 8; i++) out.push(amt[i]);
+    cartWriteFieldHeader(out, 6, 8);                              /* Fee: "10" */
+    var fee = cartAmountBytes(10); for (i = 0; i < 8; i++) out.push(fee[i]);
+    cartWriteVL(out, 7, 3, new Uint8Array(0));                    /* SigningPubKey: empty */
+    cartWriteVL(out, 8, 1, accountId);                            /* Account */
+    cartWriteVL(out, 8, 3, houseId);                              /* Destination: the house */
+    cartWriteFieldHeader(out, 15, 9);                              /* Memos */
+    cartWriteFieldHeader(out, 14, 10);                            /* Memo */
+    cartWriteVL(out, 7, 12, cartHexBytes(CART_CEREMONY_MEMO_TYPE));
+    cartWriteVL(out, 7, 13, cartHexBytes(CART_CEREMONY_MEMO_DATA));
+    out.push(0xE1);                                               /* end of Memo object */
+    out.push(0xF1);                                               /* end of Memos array */
+    return new Uint8Array(out);
+  }
+
+  /* ---- Signed-blob reading (the purpose-built field walker) ---- */
+  function cartReadFieldHeader(bytes, pos){
+    if (pos >= bytes.length) return null;
+    var b = bytes[pos++], type = b >> 4, code = b & 15;
+    if (type === 0){ if (pos >= bytes.length) return null; type = bytes[pos++]; }
+    if (code === 0){ if (pos >= bytes.length) return null; code = bytes[pos++]; }
+    return {type: type, code: code, next: pos};
+  }
+  function cartReadLength(bytes, pos){
+    if (pos >= bytes.length) return null;
+    var b = bytes[pos++];
+    if (b <= 192) return {len: b, next: pos};
+    if (b <= 240){ if (pos >= bytes.length) return null; return {len: 193 + (b - 193) * 256 + bytes[pos], next: pos + 1}; }
+    if (b <= 254){ if (pos + 1 >= bytes.length) return null; return {len: 12481 + (b - 241) * 65536 + bytes[pos] * 256 + bytes[pos + 1], next: pos + 2}; }
+    return null;
+  }
+  /* Parse one STObject body. With endMarker 0xE1 the body must close with
+     it; at the top level (endMarker 0) the body runs to the buffer end.
+     Returns {fields:[{type,code,value}], next} or null on any malformation.
+     Values: UInt16/UInt32 -> number, Amount -> 8 raw bytes, VL -> bytes,
+     STArray -> array of STObject results, STObject -> nested result. */
+  function cartParseObject(bytes, pos, endMarker){
+    var fields = [];
+    while (true){
+      if (endMarker){
+        if (pos >= bytes.length) return null;
+        if (bytes[pos] === endMarker){ return {fields: fields, next: pos + 1}; }
+      } else if (pos >= bytes.length){
+        return {fields: fields, next: pos};
+      }
+      var head = cartReadFieldHeader(bytes, pos);
+      if (!head) return null;
+      pos = head.next;
+      var value;
+      if (head.type === 1){
+        if (pos + 2 > bytes.length) return null;
+        value = (bytes[pos] << 8) | bytes[pos + 1]; pos += 2;
+      } else if (head.type === 2){
+        if (pos + 4 > bytes.length) return null;
+        value = ((bytes[pos] * 256 + bytes[pos + 1]) * 256 + bytes[pos + 2]) * 256 + bytes[pos + 3]; pos += 4;
+      } else if (head.type === 6){
+        if (pos + 8 > bytes.length) return null;
+        value = bytes.slice(pos, pos + 8); pos += 8;
+      } else if (head.type === 7 || head.type === 8){
+        var lr = cartReadLength(bytes, pos);
+        if (!lr || lr.next + lr.len > bytes.length) return null;
+        value = bytes.slice(lr.next, lr.next + lr.len); pos = lr.next + lr.len;
+      } else if (head.type === 15){
+        value = [];
+        while (true){
+          if (pos >= bytes.length) return null;
+          if (bytes[pos] === 0xF1){ pos++; break; }
+          var eh = cartReadFieldHeader(bytes, pos);
+          if (!eh || eh.type !== 14) return null;
+          var inner = cartParseObject(bytes, eh.next, 0xE1);
+          if (!inner) return null;
+          value.push({code: eh.code, fields: inner.fields});
+          pos = inner.next;
+        }
+      } else if (head.type === 14){
+        var nested = cartParseObject(bytes, pos, 0xE1);
+        if (!nested) return null;
+        value = nested; pos = nested.next;
+      } else {
+        return null;
+      }
+      fields.push({type: head.type, code: head.code, value: value});
+    }
+  }
+  function cartFieldMap(fields){
+    var map = {}, i, key;
+    for (i = 0; i < fields.length; i++){
+      key = fields[i].type + "," + fields[i].code;
+      if (!CART_FIELD_NAMES[key]) return {error: "The blob carries a field the ceremony template does not (" + key + ")."};
+      if (map[key]) return {error: "The blob carries " + CART_FIELD_NAMES[key] + " twice. The template carries it once."};
+      map[key] = fields[i].value;
+    }
+    return {map: map};
+  }
+
+  /* Verify a signed ceremony blob against the template for one account.
+     Resolves {ok:true, signature} or {ok:false, reason} with plain reasons.
+     The caller derives the key from the signature and discards both. */
+  function cartCeremonyVerify(blobBytes, accountId, houseId){
+    function refuse(reason){ return Promise.resolve({ok: false, reason: reason}); }
+    var parsed = cartParseObject(blobBytes, 0, 0);
+    if (!parsed || parsed.next !== blobBytes.length)
+      return refuse("That blob could not be read as one whole XRPL transaction.");
+    var fm = cartFieldMap(parsed.fields);
+    if (fm.error) return refuse(fm.error);
+    var m = fm.map;
+    var required = ["1,2", "2,2", "2,4", "6,1", "6,8", "7,3", "7,4", "8,1", "8,3", "15,9"], i, key;
+    for (i = 0; i < required.length; i++){
+      key = required[i];
+      if (!(key in m)) return refuse("The blob is missing " + CART_FIELD_NAMES[key] + ". The template carries it.");
+    }
+    if (Object.keys(m).length !== required.length)
+      return refuse("The blob carries fields the ceremony template does not.");
+    if (m["1,2"] !== 0) return refuse("TransactionType is not Payment. The template is a Payment.");
+    if (m["2,2"] !== 2147483648) return refuse("Flags do not match the template (tfFullyCanonicalSig).");
+    if (m["2,4"] !== 0) return refuse("Sequence is not 0. The template fixes Sequence at 0.");
+    if (cartBytesHex(m["6,1"]) !== "4000000000000001") return refuse("Amount does not match the template (1 drop).");
+    if (cartBytesHex(m["6,8"]) !== "400000000000000a") return refuse("Fee does not match the template (10 drops).");
+    if (!cartBytesEq(m["8,1"], accountId)) return refuse("The blob's Account is not the wallet address you entered.");
+    if (!cartBytesEq(m["8,3"], houseId)) return refuse("Destination is not the house account. The template pays the house.");
+    var memos = m["15,9"];
+    if (!Array.isArray(memos) || memos.length !== 1 || memos[0].code !== 10)
+      return refuse("The memo does not match the template (one BLOODCART-KEY memo).");
+    var memoMap = cartFieldMap(memos[0].fields);
+    if (memoMap.error) return refuse(memoMap.error);
+    var mm = memoMap.map;
+    if (Object.keys(mm).length !== 2 || !("7,12" in mm) || !("7,13" in mm))
+      return refuse("The memo does not match the template (one BLOODCART-KEY memo).");
+    if (cartBytesHex(mm["7,12"]) !== CART_CEREMONY_MEMO_TYPE.toLowerCase() ||
+        cartBytesHex(mm["7,13"]) !== CART_CEREMONY_MEMO_DATA)
+      return refuse("The memo does not match the template (one BLOODCART-KEY memo).");
+    var pub = m["7,3"], sig = m["7,4"];
+    if (!sig || sig.length === 0) return refuse("The blob carries no signature. Sign it in your wallet first — sign only, do not send.");
+    if (!pub || pub.length !== 33) return refuse("The signing key is not a 33-byte XRPL key, so this loader cannot place it.");
+    return cartAccountId(pub).then(function(pubId){
+      if (!cartBytesEq(pubId, m["8,1"]))
+        return {ok: false, reason: "This blob was signed by a different key than the entered address. Run the ceremony in the wallet that owns the address above."};
+      /* Ed25519 keys: verify the signature itself over the signing bytes
+         (the STX prefix plus the unsigned template) when the browser
+         offers Ed25519. secp256k1 keys rest on the key-to-address match
+         above; WebCrypto has no secp256k1. */
+      if (pub[0] === 0xED && crypto.subtle && crypto.subtle.importKey){
+        var unsigned = cartCeremonyUnsigned(accountId, houseId);
+        var signing = new Uint8Array(4 + unsigned.length);
+        signing.set([0x53, 0x54, 0x58, 0x00], 0);
+        signing.set(unsigned, 4);
+        return crypto.subtle.importKey("raw", pub.slice(1), {name: "Ed25519"}, false, ["verify"])
+          .then(function(ck){ return crypto.subtle.verify({name: "Ed25519"}, ck, sig, signing); })
+          .then(function(valid){
+            return valid ? {ok: true, signature: sig}
+                         : {ok: false, reason: "The signature does not verify against the template. Sign the exact template blob, unedited."};
+          })
+          .catch(function(){ return {ok: true, signature: sig}; });
+      }
+      return {ok: true, signature: sig};
+    });
+  }
+
+  function cartParseSheet(text){
+    var sheet = {}, first = "";
+    String(text).split("\n").forEach(function(line){
+      if (!line) return;
+      if (!first) first = line;
+      var sp = line.indexOf(" ");
+      if (sp < 0) sheet[line] = "";
+      else sheet[line.slice(0, sp)] = line.slice(sp + 1);
+    });
+    sheet._first = first;
+    return sheet;
+  }
+
+  function mountCartridge(win){
+    var addrEl = win.querySelector("#cartAddr"),
+        proveBtn = win.querySelector("#cartProve"),
+        viewBtn = win.querySelector("#cartView"),
+        loadBtn = win.querySelector("#cartLoad"),
+        statusEl = win.querySelector("#cartStatus"),
+        signinWrap = win.querySelector("#cartSigninWrap"),
+        qrImg = win.querySelector("#cartQr"),
+        signLink = win.querySelector("#cartSignLink"),
+        signCancelBtn = win.querySelector("#cartSignCancel"),
+        signinStatusEl = win.querySelector("#cartSigninStatus"),
+        sigWrap = win.querySelector("#cartSigWrap"),
+        sigEl = win.querySelector("#cartSig"),
+        openBtn = win.querySelector("#cartOpen"),
+        lockBtn = win.querySelector("#cartLock"),
+        resultEl = win.querySelector("#cartResult"),
+        doorLockWrap = win.querySelector("#cartDoorLockWrap"),
+        doorLockBtn = win.querySelector("#cartDoorLock"),
+        nameEl = win.querySelector("#cartName"),
+        classEl = win.querySelector("#cartClass"),
+        createSigEl = win.querySelector("#cartCreateSig"),
+        createBtn = win.querySelector("#cartCreate"),
+        createStatusEl = win.querySelector("#cartCreateStatus"),
+        requestEl = win.querySelector("#cartRequest"),
+        claimWrap = win.querySelector("#cartClaimWrap"),
+        claimTextEl = win.querySelector("#cartClaimText"),
+        claimBtn = win.querySelector("#cartClaimBtn"),
+        claimStatusEl = win.querySelector("#cartClaimStatus"),
+        legacyToggleBtn = win.querySelector("#cartLegacyToggle"),
+        legacyWrap = win.querySelector("#cartLegacyWrap"),
+        ceremonyBuildBtn = win.querySelector("#cartCeremonyBuild"),
+        unsignedEl = win.querySelector("#cartCeremonyUnsigned"),
+        signedEl = win.querySelector("#cartCeremonySigned"),
+        ceremonyRunBtn = win.querySelector("#cartCeremonyRun"),
+        ceremonyOpenBtn = win.querySelector("#cartCeremonyOpen"),
+        ceremonyStatusEl = win.querySelector("#cartCeremonyStatus");
+    var entries = [], busy = false;
+    var ceremonyKey = null, ceremonyAddr = "";
+    var doorSession = null, doorAddress = "", pollTimer = null, pollUuid = "";
+    win.querySelectorAll(".cart-net-badge").forEach(function(b){ b.textContent = CART_NETWORK.label; });
+
+    function cel(tag, cls, txt){
+      var n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (txt != null) n.textContent = txt;
+      return n;
+    }
+    function setStatus(s){ statusEl.textContent = s; }
+    function setSigninStatus(s){ signinStatusEl.textContent = s; }
+    function stopPoll(){
+      if (pollTimer){ clearInterval(pollTimer); pollTimer = null; }
+    }
+    function showState(title, sub){
+      resultEl.textContent = "";
+      var box = cel("div", "cart-state");
+      box.appendChild(cel("p", "t", title));
+      if (sub) box.appendChild(cel("p", null, sub));
+      resultEl.appendChild(box);
+    }
+    function showCannotOpen(){
+      showState("Cannot open this cartridge.",
+        "The signature does not match this cartridge, or the trail is damaged.");
+    }
+    function sortedEntries(found){
+      var arr = (found || []).slice();
+      arr.sort(function(a, b){
+        if (a.ledger !== b.ledger) return a.ledger - b.ledger;
+        return a.ord - b.ord;
+      });
+      return arr;
+    }
+    function fetchSorted(address){
+      return cartFetchEntries(address).then(function(found){ return sortedEntries(found); });
+    }
+    function revealLegacy(){ legacyWrap.style.display = ""; }
+    function legacyNote(){
+      showState("This wallet holds a legacy cartridge.",
+        "It opens by its own version\u2019s key \u2014 use the legacy lab paths below.");
+      revealLegacy();
+    }
+    function summaryFor(rec, sheet){
+      var t = rec.type;
+      var d = (rec.data && typeof rec.data === "object") ? rec.data : {};
+      function field(){
+        for (var i=0;i<arguments.length;i++){
+          if (d[arguments[i]] != null && d[arguments[i]] !== "") return String(d[arguments[i]]);
+          if (rec[arguments[i]] != null && rec[arguments[i]] !== "") return String(rec[arguments[i]]);
+        }
+        return "";
+      }
+      if (t === "genesis"){
+        var nm = field("name", "character") || sheet.NAME || "";
+        var cl = field("class") || sheet.CLASS || "";
+        return [nm, cl].filter(function(x){ return x; }).join(" \u2014 ");
+      }
+      if (t === "xp_gain" || t === "level_grant") return "+" + field("xp") + " XP";
+      if (t === "boss_kill") return field("boss", "name") + " \u2014 +" + field("xp") + " XP";
+      if (t === "item_found") return field("item", "name") + " \u2014 +" + field("xp") + " XP";
+      if (t === "checkpoint") return "Checkpoint";
+      return "";
+    }
+    function renderValid(sheet, plains){
+      resultEl.textContent = "";
+      var hud = cel("div", "cart-hud");
+      hud.appendChild(cel("div", "cart-name", sheet.NAME || ""));
+      hud.appendChild(cel("div", "cart-class", sheet.CLASS || ""));
+      if (sheet.ABILITY){
+        var abilityRow = cel("div", "cart-ability");
+        abilityRow.appendChild(cel("span", "cart-ability-label", "ABILITY"));
+        abilityRow.appendChild(cel("span", "cart-ability-value", sheet.ABILITY));
+        hud.appendChild(abilityRow);
+      }
+      var meta = cel("div", "cart-meta");
+      meta.appendChild(cel("span", "cart-level", "LEVEL " + (sheet.LEVEL || "")));
+      meta.appendChild(cel("span", "cart-xp", "XP " + (sheet.XP || "")));
+      hud.appendChild(meta);
+      var stats = cel("div", "cart-stats");
+      ["STR","DEX","VIT","INT","WIS","LUK"].forEach(function(k){
+        var tile = cel("div", "cart-stat");
+        tile.appendChild(cel("b", null, sheet[k] || ""));
+        tile.appendChild(cel("span", null, k));
+        stats.appendChild(tile);
+      });
+      hud.appendChild(stats);
+      var verdict = cel("div", "cart-verdict");
+      verdict.appendChild(cel("span", "ok", "CHAIN valid"));
+      verdict.appendChild(cel("span", "ev", "EVENTS " + (sheet.EVENTS || "")));
+      hud.appendChild(verdict);
+      resultEl.appendChild(hud);
+
+      var records = [];
+      plains.forEach(function(p){
+        try {
+          var rec = JSON.parse(p);
+          if (rec && typeof rec === "object") records.push(rec);
+        } catch(e){}
+      });
+      records = records.map(function(rec, i){ return {rec:rec, i:i}; }).sort(function(a, b){
+        var d = (Number(a.rec.seq) || 0) - (Number(b.rec.seq) || 0);
+        return d !== 0 ? d : a.i - b.i;
+      }).map(function(w){ return w.rec; });
+      if (records.length){
+        resultEl.appendChild(cel("div", "cart-log-head", "Event log"));
+        var log = cel("div", "cart-log");
+        records.forEach(function(rec){
+          var row = cel("div", "cart-row");
+          row.appendChild(cel("span", "cart-seq", "#" + String(rec.seq) + " " + String(rec.type)));
+          row.appendChild(cel("span", "cart-sum", summaryFor(rec, sheet)));
+          if (rec.kind === "game") row.appendChild(cel("span", "cart-kind game", "GAME"));
+          else if (rec.kind === "self") row.appendChild(cel("span", "cart-kind self", "SELF"));
+          log.appendChild(row);
+        });
+        resultEl.appendChild(log);
+      }
+    }
+
+    function beginOpen(openPromise, opts){
+      opts = opts || {};
+      var playable = !!opts.playable;
+      if (busy || !entries.length) return;
+      busy = true; openBtn.disabled = true; ceremonyOpenBtn.disabled = true;
+      resultEl.textContent = "";
+      openPromise.then(function(outcome){
+        if (!outcome.ok){ showCannotOpen(); return; }
+        var sheet = cartParseSheet(outcome.sheet);
+        if (sheet._first && sheet._first.indexOf("CHAIN invalid") === 0){
+          showState(sheet._first, null);
+          return;
+        }
+        if (sheet.CHAIN === "valid"){
+          if (playable){
+            window.__sosSession = { address: (addrEl.value || "").trim(), name: sheet.NAME, class: sheet.CLASS, xp: Number(sheet.XP), level: Number(sheet.LEVEL), stats: {STR:Number(sheet.STR), DEX:Number(sheet.DEX), VIT:Number(sheet.VIT), INT:Number(sheet.INT), WIS:Number(sheet.WIS), LUK:Number(sheet.LUK)}, ability: sheet.ABILITY || ({Knight:"Bulwark", Rogue:"Shadowstep", Mage:"Ember", Cleric:"Mend"})[sheet.CLASS] || "", events: Number(sheet.EVENTS) };
+            renderValid(sheet, outcome.plains);
+            if (doorSession) claimWrap.style.display = "";
+            if (opts.onSheet) opts.onSheet(sheet);
+          } else {
+            renderValid(sheet, outcome.plains);
+            var viewNote = cel("div", "cart-state");
+            viewNote.appendChild(cel("p", null, "You are viewing a public sheet. Prove it\u2019s you to play and claim as this character."));
+            resultEl.appendChild(viewNote);
+          }
+          return;
+        }
+        showState(sheet._first || "CHAIN invalid", null);
+      }).catch(function(){
+        showCannotOpen();
+      }).then(function(){
+        busy = false; openBtn.disabled = false; ceremonyOpenBtn.disabled = false;
+      });
+    }
+
+    /* ---------- Front door: view a public sheet ---------- */
+    viewBtn.addEventListener("click", function(){
+      if (busy) return;
+      var address = (addrEl.value || "").trim();
+      if (!address){ setStatus("Enter a wallet address first."); return; }
+      busy = true; viewBtn.disabled = true;
+      resultEl.textContent = "";
+      setStatus("Reading the ledger\u2026");
+      fetchSorted(address).then(function(found){
+        entries = found;
+        busy = false; viewBtn.disabled = false;
+        if (!entries.length){ setStatus("No cartridge on this wallet."); return; }
+        if (cartTryPlain(entries)){ beginOpen(cartOpenPlain(entries), {playable:false}); return; }
+        legacyNote();
+      }).catch(function(){
+        busy = false; viewBtn.disabled = false;
+        setStatus("The ledger did not answer. The loader is offline.");
+      });
+    });
+
+    /* ---------- Front door: prove the wallet in Xaman ---------- */
+    function loadProvenCharacter(address){
+      setStatus("Proven. Reading your character\u2026");
+      fetchSorted(address).then(function(found){
+        entries = found;
+        if (!entries.length){
+          setStatus("Proven \u2014 this wallet has no character yet. Create one below.");
+          nameEl.focus();
+          return;
+        }
+        if (cartTryPlain(entries)){
+          beginOpen(cartOpenPlain(entries), {playable:true, onSheet:function(sheet){
+            setStatus("Proven. Welcome back, " + (sheet.NAME || "") + ".");
+          }});
+          return;
+        }
+        legacyNote();
+      }).catch(function(){
+        setStatus("Proven \u2014 but the ledger did not answer. Your proof is held; try View sheet when it does.");
+      });
+    }
+
+    proveBtn.addEventListener("click", function(){
+      var address = (addrEl.value || "").trim();
+      if (!address){ setStatus("Enter a wallet address first."); return; }
+      stopPoll();
+      setStatus("Asking the house for a sign-in\u2026");
+      cartHousePost("/signin/start", {address: address}).then(function(res){
+        if (!res || res.verdict !== "started"){
+          setStatus("The house refused: " + ((res && res.reason) || "the sign-in could not be started") + ".");
+          return;
+        }
+        pollUuid = res.uuid || "";
+        qrImg.src = res.qr_png || "";
+        signLink.href = res.sign_url || "#";
+        setSigninStatus("Approve the sign-in in Xaman \u2014 it is not a transaction and spends nothing. This page checks every few seconds; you have five minutes.");
+        signinWrap.style.display = "";
+        setStatus("Sign-in started \u2014 approve it in Xaman.");
+        var polls = 0;
+        function pollTimedOut(){
+          stopPoll();
+          signinWrap.style.display = "none";
+          setStatus("The sign-in was not proven in time. Start again when ready.");
+        }
+        pollTimer = setInterval(function(){
+          polls++;
+          cartHouseGet("/signin/status", {uuid: pollUuid, address: address}).then(function(st){
+            if (!pollTimer) return;
+            if (!st || st.verdict === "error"){
+              if (polls >= 100) pollTimedOut();
+              return;
+            }
+            if (st.status === "pending"){
+              setSigninStatus("Waiting for your approval in Xaman\u2026");
+              if (polls >= 100) pollTimedOut();
+              return;
+            }
+            if (st.status === "signed"){
+              stopPoll();
+              signinWrap.style.display = "none";
+              doorSession = st.session || "";
+              doorAddress = address;
+              window.__sosHouseSession = doorSession ? {token: doorSession, address: address, network: cartNetworkName()} : null;
+              doorLockWrap.style.display = "";
+              loadProvenCharacter(address);
+              return;
+            }
+            if (st.status === "refused"){
+              stopPoll();
+              signinWrap.style.display = "none";
+              setStatus("The sign-in proved a different account (" + (st.signed_account || "") + ") than the address you pasted. Nothing was opened.");
+              return;
+            }
+            if (st.status === "closed"){
+              stopPoll();
+              signinWrap.style.display = "none";
+              setStatus("That sign-in closed without proving (" + (st.reason || "") + "). Start again when ready.");
+              return;
+            }
+            if (polls >= 100) pollTimedOut();
+          });
+        }, 3000);
+      });
+    });
+
+    signCancelBtn.addEventListener("click", function(){
+      stopPoll();
+      signinWrap.style.display = "none";
+      setStatus("Sign-in cancelled here. The request in Xaman can be ignored \u2014 it expires on its own.");
+    });
+
+    doorLockBtn.addEventListener("click", function(){
+      stopPoll();
+      doorSession = null; doorAddress = ""; pollUuid = "";
+      window.__sosSession = null;
+      window.__sosHouseSession = null;
+      doorLockWrap.style.display = "none";
+      claimWrap.style.display = "none";
+      signinWrap.style.display = "none";
+      resultEl.textContent = "";
+      setStatus("Locked. Your proof and session are forgotten \u2014 prove the wallet again whenever you return.");
+    });
+
+    /* ---------- Claim a run's reward ---------- */
+    claimBtn.addEventListener("click", function(){
+      var claim = null;
+      try { claim = JSON.parse((claimTextEl.value || "").trim()); } catch(e){ claim = null; }
+      if (!claim || typeof claim !== "object"){
+        claimStatusEl.textContent = "That is not a claim \u2014 paste the whole claim from Major Blood.";
+        return;
+      }
+      claim.session = doorSession;
+      // FORMAT D: stamp the trail height this loader's open sheet
+      // was derived at, when the claim carries none of its own (a
+      // claim the game stamped keeps its stamp). The house verifies
+      // the claim's config against the trail prefix of that height.
+      if (typeof claim.height !== "number" && claim.player === doorAddress && entries.length){
+        claim.height = entries.length;
+      }
+      var claimEntriesBefore = entries.length;
+      claimStatusEl.textContent = "Asking the house to verify the run\u2026";
+      cartHousePost("/claim", claim).then(function(res){
+        if (res && res.verdict === "issued"){
+          claimStatusEl.textContent = "Reward written to the ledger: XP " + res.xp_before + " \u2192 " + res.xp_after + " (level " + res.level_after + "). Reloading your sheet\u2026";
+          // FORMAT D convergence: reload only once the whole reward
+          // has landed (the xp_gain first, its boss_kill entries
+          // after), never on a single mid-landing read.
+          var issuedTarget = claimEntriesBefore + ((res.issued || []).length);
+          var issuedBest = null, issuedPollTries = 0;
+          var issuedPollTimer = setInterval(function(){
+            issuedPollTries++;
+            fetchSorted(doorAddress || (addrEl.value || "").trim()).then(function(found){
+              if (!issuedBest || found.length > issuedBest.length) issuedBest = found;
+              if (found.length >= issuedTarget){
+                clearInterval(issuedPollTimer);
+                entries = found;
+                if (entries.length && cartTryPlain(entries)) beginOpen(cartOpenPlain(entries), {playable:true});
+              } else if (issuedPollTries >= 40){
+                clearInterval(issuedPollTimer);
+                entries = issuedBest || entries;
+                claimStatusEl.textContent += " The sheet may still be catching up with the ledger \u2014 it settles on its own.";
+                if (entries.length && cartTryPlain(entries)) beginOpen(cartOpenPlain(entries), {playable:true});
+              }
+            }).catch(function(){
+              if (issuedPollTries >= 40) clearInterval(issuedPollTimer);
+            });
+          }, 3000);
+          return;
+        }
+        if (res && res.verdict === "verified-no-rewards"){
+          claimStatusEl.textContent = "The house verified the run \u2014 it earned no reward entries.";
+          return;
+        }
+        if (res && res.verdict === "pending"){
+          claimStatusEl.textContent = "The house has sent the reward to the ledger, and the ledger has queued it. That is not a refusal \u2014 do not submit the claim again, because the reward must not be sent twice. Your sheet will reload on its own as soon as the ledger validates it.";
+          var claimTarget = claimEntriesBefore + ((res.issued || []).length || 1);
+          var claimPollTries = 0;
+          var claimPollTimer = setInterval(function(){
+            claimPollTries++;
+            fetchSorted(doorAddress || (addrEl.value || "").trim()).then(function(found){
+              if (found.length >= claimTarget){
+                clearInterval(claimPollTimer);
+                entries = found;
+                if (entries.length && cartTryPlain(entries)) beginOpen(cartOpenPlain(entries), {playable:true});
+              } else if (claimPollTries >= 40){
+                clearInterval(claimPollTimer);
+                claimStatusEl.textContent = "The reward is still queued on the ledger. Check your sheet shortly to see it.";
+              }
+            }).catch(function(){
+              if (claimPollTries >= 40){
+                clearInterval(claimPollTimer);
+                claimStatusEl.textContent = "The reward is still queued on the ledger. Check your sheet shortly to see it.";
+              }
+            });
+          }, 3000);
+          return;
+        }
+        claimStatusEl.textContent = "The house refused: " + ((res && res.reason) || "the claim could not be verified") + ".";
+      });
+    });
+
+    /* ---------- Legacy lab paths ---------- */
+    legacyToggleBtn.addEventListener("click", function(){
+      legacyWrap.style.display = legacyWrap.style.display === "none" ? "" : "none";
+    });
+
+    loadBtn.addEventListener("click", function(){
+      if (busy) return;
+      busy = true; loadBtn.disabled = true;
+      entries = [];
+      resultEl.textContent = "";
+      sigWrap.style.display = "none";
+      setStatus("Reading the ledger\u2026");
+      cartFetchEntries((addrEl.value || "").trim()).then(function(found){
+        found.sort(function(a, b){
+          if (a.ledger !== b.ledger) return a.ledger - b.ledger;
+          return a.ord - b.ord;
+        });
+        entries = found;
+        if (!entries.length){
+          setStatus("No cartridge on this wallet.");
+        } else {
+          setStatus(entries.length + " cartridge entries found.");
+          sigWrap.style.display = "";
+          sigEl.focus();
+        }
+      }).catch(function(){
+        setStatus("The ledger did not answer. The loader is offline.");
+      }).then(function(){
+        busy = false; loadBtn.disabled = false;
+      });
+    });
+
+    openBtn.addEventListener("click", function(){
+      beginOpen(cartOpen(entries, sigEl.value), {playable:true});
+    });
+
+    ceremonyOpenBtn.addEventListener("click", function(){
+      if (!ceremonyKey){ setCeremonyStatus("Run the ceremony first \u2014 the key comes from the signed blob."); return; }
+      if (!entries.length){ setCeremonyStatus("Load the cartridge first (Load cartridge, above), then open it with the ceremony key."); return; }
+      beginOpen(cartOpenWithKey(entries, ceremonyKey), {playable:true});
+    });
+
+    lockBtn.addEventListener("click", function(){
+      window.__sosSession = null;
+      window.__sosHouseSession = null;
+      ceremonyKey = null; ceremonyAddr = "";
+      ceremonyOpenBtn.style.display = "none";
+      signedEl.value = "";
+      resultEl.textContent = "";
+      setStatus("Session locked. The sheet and the ceremony key are cleared.");
+    });
+
+    createBtn.addEventListener("click", function(){
+      var name = (nameEl.value || "").trim(),
+          cls = classEl.value,
+          address = (addrEl.value || "").trim(),
+          signature = (createSigEl.value || "").trim();
+      if (doorSession && address && doorAddress === address){
+        if (!name || name.length > 32){ createStatusEl.textContent = "Enter a name (1\u201332 characters)."; return; }
+        createStatusEl.textContent = "Asking the house to create " + name + "\u2026";
+        cartHousePost("/create", {session: doorSession, name: name, class: cls}).then(function(res){
+          if (res && res.verdict === "created"){
+            createStatusEl.textContent = "Created \u2014 " + name + " the " + cls + " is on the ledger (tx " + String(res.tx_hash || "").slice(0, 10) + "\u2026). Loading your sheet\u2026";
+            fetchSorted(address).then(function(found){
+              entries = found;
+              if (entries.length && cartTryPlain(entries)) beginOpen(cartOpenPlain(entries), {playable:true});
+            }).catch(function(){});
+            return;
+          }
+          if (res && res.verdict === "pending"){
+            createStatusEl.textContent = "The house has sent " + name + "'s birth record to the ledger, and the ledger has queued it" + (res.tx_hash ? " (tx " + String(res.tx_hash).slice(0, 10) + "\u2026)" : "") + ". That is not a refusal \u2014 do not create again, because the record must not be sent twice. Your sheet will load here on its own as soon as the ledger validates the record.";
+            var createPollTries = 0;
+            var createPollTimer = setInterval(function(){
+              createPollTries++;
+              fetchSorted(address).then(function(found){
+                entries = found;
+                if (entries.length && cartTryPlain(entries)){
+                  clearInterval(createPollTimer);
+                  beginOpen(cartOpenPlain(entries), {playable:true});
+                } else if (createPollTries >= 40){
+                  clearInterval(createPollTimer);
+                  createStatusEl.textContent = "Your birth record is still queued on the ledger. Use View sheet in a little while to check for it.";
+                }
+              }).catch(function(){
+                if (createPollTries >= 40){
+                  clearInterval(createPollTimer);
+                  createStatusEl.textContent = "Your birth record is still queued on the ledger. Use View sheet in a little while to check for it.";
+                }
+              });
+            }, 3000);
+            return;
+          }
+          createStatusEl.textContent = "The house refused: " + ((res && res.reason) || "the creation could not be completed") + ".";
+        });
+        return;
+      }
+      if (!name || name.length > 32){ createStatusEl.textContent = "Enter a name (1\u201332 characters)."; return; }
+      if (!address){ createStatusEl.textContent = "Enter the wallet address above first."; return; }
+      if (ceremonyKey && ceremonyAddr === address){
+        var cobj = {v:1, kind:"bloodcart-create", name:name, class:cls, player:address, derivation:"ceremony-tx-v1", ceremony_key: cartBytesHex(ceremonyKey)};
+        requestEl.value = JSON.stringify(cobj);
+        requestEl.style.display = "";
+        ceremonyKey = null; ceremonyAddr = "";
+        ceremonyOpenBtn.style.display = "none";
+        setCeremonyStatus("Ceremony key handed to the creation request below, and cleared from this page.");
+        createStatusEl.textContent = "Creation request ready \u2014 it carries your ceremony-derived key. Hand this request to the house runner. When the house has issued your genesis, run the ceremony again and open your cartridge with the ceremony key.";
+        return;
+      }
+      if (!/^[0-9a-fA-F]{128}$/.test(signature)){ createStatusEl.textContent = "The signature must be 128 hex characters."; return; }
+      var obj = {v:1, kind:"bloodcart-create", name:name, class:cls, player:address, signature:signature.toLowerCase()};
+      requestEl.value = JSON.stringify(obj);
+      requestEl.style.display = "";
+      createSigEl.value = "";
+      createStatusEl.textContent = "Creation request ready. This page cannot reach the house from here \u2014 hand this request to the house runner. When the house has issued your genesis, press Load, paste the same signature, and Open.";
+    });
+
+    function setCeremonyStatus(s){ ceremonyStatusEl.textContent = s; }
+
+    ceremonyBuildBtn.addEventListener("click", function(){
+      var address = (addrEl.value || "").trim();
+      setCeremonyStatus("Reading your address\u2026");
+      Promise.all([cartAddressToId(address), cartAddressToId(CART_HOUSE_ADDRESS)]).then(function(ids){
+        if (!ids[0] || !ids[1]){ setCeremonyStatus("That is not a wallet address this loader can read. Check the address above and try again."); return; }
+        unsignedEl.value = cartBytesHex(cartCeremonyUnsigned(ids[0], ids[1]));
+        unsignedEl.style.display = "";
+        setCeremonyStatus("Template built for " + address + ". Sign it in your wallet \u2014 sign only, do not send it \u2014 then paste the signed blob below and run the ceremony.");
+      }).catch(function(){
+        setCeremonyStatus("The template could not be built in this browser.");
+      });
+    });
+
+    ceremonyRunBtn.addEventListener("click", function(){
+      var address = (addrEl.value || "").trim();
+      var blobBytes = cartHexBytes((signedEl.value || "").trim());
+      if (!blobBytes){ setCeremonyStatus("Paste the signed blob first."); return; }
+      setCeremonyStatus("Checking the signed blob against the template\u2026");
+      Promise.all([cartAddressToId(address), cartAddressToId(CART_HOUSE_ADDRESS)]).then(function(ids){
+        if (!ids[0] || !ids[1]){ setCeremonyStatus("That is not a wallet address this loader can read. Check the address above and try again."); return null; }
+        return cartCeremonyVerify(blobBytes, ids[0], ids[1]);
+      }).then(function(res){
+        blobBytes = null;
+        if (!res) return;
+        if (!res.ok){ setCeremonyStatus("Refused: " + res.reason); return; }
+        return cartSha256(res.signature).then(function(key){
+          res.signature = null;
+          ceremonyKey = key;
+          ceremonyAddr = address;
+          signedEl.value = "";
+          ceremonyOpenBtn.style.display = "";
+          setCeremonyStatus("Ceremony complete. The key is derived and held only in this page\u2019s memory \u2014 the blob and the signature are discarded. Open your cartridge with the ceremony key, or create a character below and the request will carry this key. Locking or closing this window clears it.");
+        });
+      }).catch(function(){
+        setCeremonyStatus("Refused: that blob could not be checked. Make sure it is the signed template, whole and unedited.");
+      });
+    });
+
+    if (window.MutationObserver){
+      var cartObs = new MutationObserver(function(){
+        if (!document.body.contains(win)){
+          window.__sosSession = null;
+          ceremonyKey = null; ceremonyAddr = "";
+          doorSession = null; doorAddress = ""; pollUuid = "";
+          stopPoll();
+          window.__sosHouseSession = null;
+          cartObs.disconnect();
+        }
+      });
+      cartObs.observe(document.body, {childList:true, subtree:true});
+    }
+  }
+
+  /* ADAPTATION: the desktop's window manager calls mountCartridge
+     with the window element; the standalone page calls it with the
+     container above. Nothing else about the mount changes. */
+  mountCartridge(document.getElementById("cartRoot"));
+</script>
+</body>
+</html>

@@ -1,0 +1,363 @@
+namespace blood_cartridge
+
+// Blood Cartridge — the reference core for the BLOODCART/1 format.
+// The format lives in FORMAT.md in this repository.
+//
+// The core takes the decrypted event records as text: one canonical
+// record per line, in trail order. It verifies the hash chain over the
+// plaintext records. It derives the character sheet by the format's
+// published formulas. Stats are derived, never stored: this core is the
+// derivation, and any loader that follows FORMAT.md recomputes the
+// same sheet.
+//
+// Stdio-only by construction: no Fs, Env or Net service. The core holds
+// no keys. Decryption happens in the host; the core sees only plaintext
+// records a host hands it, and it trusts no record until the chain
+// check passes.
+//
+// Output, one fact per line:
+//   CHAIN valid            (or: CHAIN invalid at seq <n>, and nothing else)
+//   NAME <name>
+//   CLASS <class>
+//   ABILITY <name>         (only when the genesis carries an ability)
+//   XP <total xp>
+//   LEVEL <level>
+//   STR <n> / DEX <n> / VIT <n> / INT <n> / WIS <n> / LUK <n>
+//   EVENTS <count>
+// A rolled genesis stat outside its class band (FORMAT.md amendment A2)
+// yields the single line: ROLL invalid
+//
+// The parser reads the canonical form only: compact JSON, keys in the
+// format's fixed order. It finds fields by their exact byte patterns.
+// A record that is not in canonical form is out of scope for this core.
+
+priv fn bytes_of(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        out.push(s.byte(i))
+        i = i + 1
+    }
+    out
+}
+
+/// First index of needle in b at or after `from`, or u64 MAX.
+priv fn find_from(b: Vec<u8>, needle: str, from: u64) -> u64 {
+    if needle.len() == 0 || b.len() < needle.len() {
+        return std.u64.MAX
+    }
+    let last = b.len() - needle.len()
+    let i = from
+    while i <= last {
+        let hit = true
+        let j: u64 = 0
+        while j < needle.len() {
+            if b[i + j] != needle.byte(j) {
+                hit = false
+            }
+            j = j + 1
+        }
+        if hit {
+            return i
+        }
+        i = i + 1
+    }
+    std.u64.MAX
+}
+
+/// The unsigned integer right after needle, and whether it was found.
+priv fn int_after(b: Vec<u8>, needle: str) -> (u64, bool) {
+    let at = find_from(b, needle, 0)
+    if at == std.u64.MAX {
+        return (0, false)
+    }
+    let i = at + needle.len()
+    let n: u64 = 0
+    let any = false
+    while i < b.len() && b[i] >= 48 && b[i] <= 57 {
+        n = n * 10 + (b[i] - 48).to_u64()
+        any = true
+        i = i + 1
+    }
+    (n, any)
+}
+
+/// The quoted string right after needle (needle ends with the opening
+/// quote), or "" when absent.
+priv fn str_after(b: Vec<u8>, needle: str) -> str {
+    let at = find_from(b, needle, 0)
+    if at == std.u64.MAX {
+        return ""
+    }
+    let i = at + needle.len()
+    let out: Vec<u8> = []
+    while i < b.len() && b[i] != 34 {
+        out.push(b[i])
+        i = i + 1
+    }
+    std.bytes.to_str(out) ?? ""
+}
+
+priv fn hex32(h: [u8; 32]) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let i: u64 = 0
+    while i < 32 {
+        let hi = (h[i] / 16).to_u64()
+        let lo = (h[i] % 16).to_u64()
+        out.push(digits[hi..hi + 1])
+        out.push(digits[lo..lo + 1])
+        i = i + 1
+    }
+    out
+}
+
+priv fn stat_index(name: str) -> u64 {
+    if name == "STR" { return 0 }
+    if name == "DEX" { return 1 }
+    if name == "VIT" { return 2 }
+    if name == "INT" { return 3 }
+    if name == "WIS" { return 4 }
+    if name == "LUK" { return 5 }
+    99
+}
+
+/// The per-level row for a class (FORMAT.md amendment A2). A class the
+/// format does not define takes the Knight row.
+priv fn class_per(class_name: str) -> Vec<u64> {
+    if class_name == "Rogue" { return [1, 2, 1, 0, 1, 1] }
+    if class_name == "Mage" { return [0, 1, 1, 2, 2, 0] }
+    if class_name == "Cleric" { return [1, 1, 1, 1, 2, 0] }
+    [2, 1, 2, 0, 1, 0]
+}
+
+/// The roll band (low, high) for one stat of one class. known is false
+/// for a class the format does not define.
+priv fn class_band(class_name: str, idx: u64) -> (u64, u64, bool) {
+    let lo: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    let hi: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    if class_name == "Knight" {
+        lo = [12, 5, 11, 3, 5, 4]
+        hi = [17, 9, 16, 6, 9, 8]
+    } else if class_name == "Rogue" {
+        lo = [8, 13, 7, 5, 6, 10]
+        hi = [13, 18, 11, 9, 10, 15]
+    } else if class_name == "Mage" {
+        lo = [4, 7, 6, 13, 10, 5]
+        hi = [7, 11, 10, 18, 14, 9]
+    } else if class_name == "Cleric" {
+        lo = [7, 5, 9, 8, 12, 6]
+        hi = [11, 9, 13, 12, 17, 10]
+    } else {
+        return (0, 0, false)
+    }
+    (lo[idx], hi[idx], true)
+}
+
+pub fn run(input: str) -> str {
+    let lines = input.lines()
+    let name = ""
+    let class_name = ""
+    let ability = ""
+    let has_roll = false
+    let rolled: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    let xp: u64 = 0
+    let kills: u64 = 0
+    let bonus: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    let count: u64 = 0
+    let prev_bytes: Vec<u8> = []
+    let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+    let idx: u64 = 0
+    let li: u64 = 0
+    while li < lines.len() {
+        let line = lines[li]
+        li = li + 1
+        if line.len() == 0 {
+            continue
+        }
+        let b = bytes_of(line)
+        let (seq, seq_ok) = int_after(b, "\"seq\":")
+        let prev_s = str_after(b, "\"prev\":\"")
+        let expected = if idx == 0 { zeros } else { hex32(std.crypto.sha256(prev_bytes)) }
+        if !seq_ok || seq != idx || prev_s != expected {
+            let shown = if seq_ok { seq } else { idx }
+            return "CHAIN invalid at seq $shown\n"
+        }
+        let type_s = str_after(b, "\"type\":\"")
+        let (gain, has_xp) = int_after(b, "\"xp\":")
+        if has_xp {
+            xp = xp + gain
+        }
+        if type_s == "genesis" {
+            name = str_after(b, "\"name\":\"")
+            class_name = str_after(b, "\"class\":\"")
+            ability = str_after(b, "\"ability\":\"")
+            if find_from(b, "\"stats\":{", 0) != std.u64.MAX {
+                let (v0, o0) = int_after(b, "\"STR\":")
+                let (v1, o1) = int_after(b, "\"DEX\":")
+                let (v2, o2) = int_after(b, "\"VIT\":")
+                let (v3, o3) = int_after(b, "\"INT\":")
+                let (v4, o4) = int_after(b, "\"WIS\":")
+                let (v5, o5) = int_after(b, "\"LUK\":")
+                if o0 && o1 && o2 && o3 && o4 && o5 {
+                    has_roll = true
+                    rolled = [v0, v1, v2, v3, v4, v5]
+                }
+            }
+        } else if type_s == "boss_kill" {
+            kills = kills + 1
+        } else if type_s == "item_found" {
+            let si = stat_index(str_after(b, "\"stat\":\""))
+            let (amount, amt_ok) = int_after(b, "\"amount\":")
+            if si != 99 && amt_ok {
+                bonus[si] = bonus[si] + amount
+            }
+        }
+        prev_bytes = b
+        count = count + 1
+        idx = idx + 1
+    }
+    // A rolled genesis must sit inside its class band (amendment A2).
+    if has_roll {
+        let si: u64 = 0
+        while si < 6 {
+            let (lo, hi, known) = class_band(class_name, si)
+            if !known || rolled[si] < lo || rolled[si] > hi {
+                return "ROLL invalid\n"
+            }
+            si = si + 1
+        }
+    }
+    // Level: highest L with 50 * (L*(L+1)/2 - 1) <= xp.
+    let level: u64 = 1
+    while 50 * ((level + 1) * (level + 2) / 2 - 1) <= xp {
+        level = level + 1
+    }
+    // The base is the genesis roll when the genesis carries one. A
+    // statless genesis takes the Knight base row and the Knight
+    // per-level row, as version 1 did for every class (amendment A1).
+    let base: Vec<u64> = [10, 6, 9, 4, 5, 5]
+    let per: Vec<u64> = [2, 1, 2, 0, 1, 0]
+    if has_roll {
+        base = rolled
+        per = class_per(class_name)
+    }
+    let names: Vec<str> = ["STR", "DEX", "VIT", "INT", "WIS", "LUK"]
+    let out = ""
+    out.push("CHAIN valid\n")
+    out.push("NAME $name\n")
+    out.push("CLASS $class_name\n")
+    if ability.len() > 0 {
+        out.push("ABILITY $ability\n")
+    }
+    out.push("XP $xp\n")
+    out.push("LEVEL $level\n")
+    let s: u64 = 0
+    while s < 6 {
+        let v = base[s] + per[s] * (level - 1) + bonus[s]
+        if s == 0 {
+            v = v + kills * 2
+        }
+        if s == 2 {
+            v = v + kills
+        }
+        let label = names[s]
+        out.push("$label $v\n")
+        s = s + 1
+    }
+    out.push("EVENTS $count\n")
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str() ?? ""
+        let sheet = run(input)
+        std.sys.Stdio.write_out(sheet)?
+        if sheet.starts_with("CHAIN valid") { 0 } else { 1 }
+    }
+}
+
+// ---- tests -------------------------------------------------------------
+
+priv struct RecParts {
+    kind: str,
+    type_s: str,
+    data: str,
+    prev: str,
+}
+
+priv fn rec(seq: u64, p: RecParts) -> str {
+    let kind = p.kind
+    let type_s = p.type_s
+    let data = p.data
+    let prev = p.prev
+    "{\"v\":1,\"seq\":$seq,\"kind\":\"$kind\",\"type\":\"$type_s\",\"data\":$data,\"prev\":\"$prev\"}"
+}
+
+priv fn trail() -> str {
+    let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+    let r0 = rec(0, RecParts { kind: "game", type_s: "genesis", data: "{\"name\":\"Aldric\",\"class\":\"Knight\"}", prev: zeros })
+    let r1 = rec(1, RecParts { kind: "game", type_s: "xp_gain", data: "{\"xp\":120}", prev: hex32(std.crypto.sha256(bytes_of(r0))) })
+    let r2 = rec(2, RecParts { kind: "game", type_s: "boss_kill", data: "{\"xp\":180,\"boss\":\"The Gloam Rat\"}", prev: hex32(std.crypto.sha256(bytes_of(r1))) })
+    let r3 = rec(3, RecParts { kind: "self", type_s: "checkpoint", data: "{}", prev: hex32(std.crypto.sha256(bytes_of(r2))) })
+    let r4 = rec(4, RecParts { kind: "game", type_s: "item_found", data: "{\"xp\":50,\"item\":\"Ember Charm\",\"stat\":\"LUK\",\"amount\":3}", prev: hex32(std.crypto.sha256(bytes_of(r3))) })
+    let r5 = rec(5, RecParts { kind: "game", type_s: "level_grant", data: "{\"xp\":350}", prev: hex32(std.crypto.sha256(bytes_of(r4))) })
+    "$r0\n$r1\n$r2\n$r3\n$r4\n$r5\n"
+}
+
+test "the spike trail derives the published sheet" {
+    let sheet = run(trail())
+    assert sheet == "CHAIN valid\nNAME Aldric\nCLASS Knight\nXP 700\nLEVEL 5\nSTR 20\nDEX 10\nVIT 18\nINT 4\nWIS 9\nLUK 8\nEVENTS 6\n"
+}
+
+test "a tampered record breaks the chain at the next record" {
+    let bad = trail()
+    let lines = bad.lines()
+    let out = ""
+    let i: u64 = 0
+    while i < lines.len() {
+        if i == 2 {
+            out.push("{\"v\":1,\"seq\":2,\"kind\":\"game\",\"type\":\"boss_kill\",\"data\":{\"xp\":181,\"boss\":\"The Gloam Rat\"},\"prev\":\"")
+            // keep the original prev so only the data changes
+            let orig = lines[2]
+            let b = bytes_of(orig)
+            let p = str_after(b, "\"prev\":\"")
+            out.push(p)
+            out.push("\"}\n")
+        } else {
+            out.push(lines[i])
+            out.push("\n")
+        }
+        i = i + 1
+    }
+    assert run(out) == "CHAIN invalid at seq 3\n"
+}
+
+test "genesis alone is a level 1 character" {
+    let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+    let r0 = rec(0, RecParts { kind: "game", type_s: "genesis", data: "{\"name\":\"Solo\",\"class\":\"Knight\"}", prev: zeros })
+    let sheet = run("$r0\n")
+    assert sheet == "CHAIN valid\nNAME Solo\nCLASS Knight\nXP 0\nLEVEL 1\nSTR 10\nDEX 6\nVIT 9\nINT 4\nWIS 5\nLUK 5\nEVENTS 1\n"
+}
+
+test "a v1.1 genesis deals the roll and names the ability" {
+    let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+    let r0 = rec(0, RecParts { kind: "game", type_s: "genesis", data: "{\"name\":\"Berta\",\"class\":\"Knight\",\"stats\":{\"STR\":15,\"DEX\":7,\"VIT\":14,\"INT\":5,\"WIS\":8,\"LUK\":6},\"ability\":\"Bulwark\"}", prev: zeros })
+    let sheet = run("$r0\n")
+    assert sheet == "CHAIN valid\nNAME Berta\nCLASS Knight\nABILITY Bulwark\nXP 0\nLEVEL 1\nSTR 15\nDEX 7\nVIT 14\nINT 5\nWIS 8\nLUK 6\nEVENTS 1\n"
+}
+
+test "a rolled rogue grows by the rogue per-level row" {
+    let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+    let r0 = rec(0, RecParts { kind: "game", type_s: "genesis", data: "{\"name\":\"Vex\",\"class\":\"Rogue\",\"stats\":{\"STR\":10,\"DEX\":16,\"VIT\":9,\"INT\":7,\"WIS\":8,\"LUK\":12},\"ability\":\"Shadowstep\"}", prev: zeros })
+    let r1 = rec(1, RecParts { kind: "game", type_s: "xp_gain", data: "{\"xp\":250}", prev: hex32(std.crypto.sha256(bytes_of(r0))) })
+    let sheet = run("$r0\n$r1\n")
+    assert sheet == "CHAIN valid\nNAME Vex\nCLASS Rogue\nABILITY Shadowstep\nXP 250\nLEVEL 3\nSTR 12\nDEX 20\nVIT 11\nINT 7\nWIS 10\nLUK 14\nEVENTS 2\n"
+}
+
+test "a roll outside its band is refused" {
+    let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+    let r0 = rec(0, RecParts { kind: "game", type_s: "genesis", data: "{\"name\":\"Hulk\",\"class\":\"Knight\",\"stats\":{\"STR\":25,\"DEX\":7,\"VIT\":14,\"INT\":5,\"WIS\":8,\"LUK\":6},\"ability\":\"Bulwark\"}", prev: zeros })
+    assert run("$r0\n") == "ROLL invalid\n"
+}
