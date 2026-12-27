@@ -154,6 +154,61 @@ checking, replay-gated issuance with reliable submission, caps, and
 the refusal log. A new area is a FORMAT profile plus a core — the
 house and loader patterns carry over as they stand.
 
+## Operating limits, as they actually stand
+
+The limits below are read from the house Worker's own source
+(`house-worker/src/worker.js`), not from intent. Where a limit is
+weaker than it sounds, this section says so.
+
+- **The caps, and where their state lives.** 1 creation per address
+  per day, 10 verified claims per address per day, 200 issued
+  entries per day globally. The counts live in memory in the Worker
+  isolate (`capState`, keyed by UTC day) — there is no durable store
+  behind them. If the isolate restarts, the day's counts reset to
+  zero and counting starts fresh. Plainly: the caps are a
+  release-candidate guardrail, not a hard daily bound; across
+  restarts, more than the stated numbers can issue in a day.
+- **Duplicate prevention, as it actually stands.** Creation is
+  ledger-checked: before a genesis is written, the house reads the
+  address's trail from the ledger itself and refuses a second
+  genesis to any address that already has one — that check is as
+  durable as the ledger. Claims are gated by replay-before-pay: the
+  house re-simulates the run and pays only on an exact match, and
+  reliable submission means a transaction once submitted is watched
+  to its fate and never re-signed or re-sent blind; a pending entry
+  is counted against the caps so nothing races it. The trail's hash
+  chain (`prev` = SHA-256 of the previous record, `seq` counting up)
+  makes the history tamper-evident. What does **not** exist: a
+  persistent dedupe store for claims. Nothing records that a given
+  claim was already paid — the only durable store, the refusal-log
+  KV, records refusals only. The identical claim submitted again
+  replays to the same match and pays again, bounded only by the
+  in-memory caps above.
+- **Open item: the unresolved replay discrepancy.** One production
+  claim — a long retire-ended run — stands refused at the replay
+  stage; the court chose not to debug it, and its claimed/replayed
+  pair is preserved in the refusal log (see
+  [Honest limits](#honest-limits) below). It is an open item, not a
+  closed one: no regression case exists for it yet.
+- **Signing-key recovery and rotation, as actually practiced.** The
+  house seed lives in a Cloudflare Worker secret, set through the
+  Cloudflare API from its lab file; the lab copies stand in
+  mode-600 files outside the source repos (see
+  [PROVENANCE.md](PROVENANCE.md)). The one seed loss on record is
+  the first *testnet* house seed, destroyed when a service restart
+  wiped the scratch state it lived in; the recovery, as practiced,
+  was to stand up a replacement house account and abandon the old
+  one (recorded in
+  [house-worker/TEST-RECEIPTS.md](house-worker/TEST-RECEIPTS.md)).
+  No rotation has ever been performed on the mainnet house, and
+  there is no threshold or judge-held custody in this beta shape —
+  the court's Bloodlock work is the production shape for anything
+  of value.
+- **The house float.** The mainnet house account was funded
+  externally by Mike's own hand: 3 XRP, funded 2026-12-26, against
+  a standing recommendation of 25 XRP (Mike's sizing call). The
+  float has landed; the mainnet profile issues.
+
 ## Honest limits
 
 - **Trails are public.** Under v1.3 the records are plaintext on a
