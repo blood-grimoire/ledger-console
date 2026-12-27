@@ -36,6 +36,9 @@ sources. The living system continues in
 and SanguineOS; this repo is the snapshot, kept so the console can be
 picked up and used in other ways and other areas.
 
+The Ledger Console is **a publicly replayable character history with
+house-controlled issuance**.
+
 ## The pieces
 
 | Path | What it is |
@@ -89,6 +92,41 @@ issued entries per day globally.
 durable log (KV) with the claimed and derived configs, the stated and
 replayed results, and a hash of the step log (never the steps, never a
 session). A refusal is evidence, not silence.
+
+## What the recompute proves — and what it does not
+
+"Anyone can recompute the sheet" is one claim, not five. Separated:
+
+1. **Character state is publicly recomputable — stands.** The trail
+   is public plaintext on a public ledger, and the readers are
+   deterministic: the Blood core in [core/](core/) and the
+   independent Python recompute in
+   [tools/recompute.py](tools/recompute.py) derive the same sheet
+   from the same trail, and a tampered trail fails its own hash
+   chain.
+2. **Character history has a recognized issuer — stands.** Only the
+   house account writes trail entries; every entry is a house-signed
+   payment on the public ledger, so each record's issuer is the
+   house account itself, checkable on the ledger.
+3. **Gameplay was valid — stands only where the house's replay
+   verified it.** A reward entry exists because the house
+   re-simulated the claimed run deterministically and the replay
+   matched the stated result exactly before anything was written.
+   Entries the house writes outside a verified claim — the genesis
+   record, house actions — rest on the house's own authority, not on
+   replay evidence.
+4. **Issuance was fair — bounded, not proven.** Issuance follows
+   the published caps and reward table as enforced by the Worker
+   (see FORMAT.md and the claim/reward rules above). The cap state
+   is in-memory, so the enforcement is exactly as strong as stated
+   in [Operating limits](#operating-limits-as-they-actually-stand)
+   below — no stronger.
+5. **The issuer cannot exceed its authority — NOT established.**
+   The house seed is a Worker secret and the caps are the house's
+   own discipline, not an externally enforced constraint: nothing
+   outside the house's own code stops the house from issuing beyond
+   them. (The [Honest limits](#honest-limits) section below says the
+   same in other words.)
 
 ## Use it somewhere else
 
