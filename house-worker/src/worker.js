@@ -9,9 +9,9 @@
 //   mainnet = primary — the release target, routed at
 //             house.bloodgrimoire.com; its house account is
 //             r4M9sHutau1nnSVcHAPp46paPLhZ3Usknx, funded externally by
-//             Mike's own hand (25 XRP float). Until the float lands the
-//             mainnet profile answers read-only checks and refuses
-//             issuance at the ledger (account unfunded).
+//             Mike's own hand: 3 XRP, funded 2026-12-26, against a
+//             standing recommendation of 25 XRP (Mike's sizing call).
+//             The float has landed; the mainnet profile issues.
 //   testnet = rehearsal — all issuance tests ran here first.
 // The Worker is network-parameterized: PROFILES below carry each
 // network's node and parameters, and every issuance code path takes a
@@ -1219,7 +1219,7 @@ async function mainnetChecks(env) {
       note: "no mainnet house account exists yet — creating/funding one is a go-live step, not prep; nothing was spent",
     };
   }
-  out.checks.issuance = "mainnet issuance is live-shaped: the house seed is configured as a Worker secret; issuance lands once the external 25 XRP float funds the house account";
+  out.checks.issuance = "mainnet issuance is live: the house seed is configured as a Worker secret; the house account was funded externally by Mike's own hand with 3 XRP on 2026-12-26, against a standing recommendation of 25 XRP (Mike's sizing call)";
   return out;
 }
 
