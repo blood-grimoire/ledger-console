@@ -209,6 +209,35 @@ weaker than it sounds, this section says so.
   a standing recommendation of 25 XRP (Mike's sizing call). The
   float has landed; the mainnet profile issues.
 
+> **Dated note — 2026-12-27 (the snapshot text above stands as
+> frozen; this note records what changed after the freeze).** The
+> House's engineering controls were rebuilt (Milestone 1,
+> package B; book record `strategy/HOUSE-CONTROLS-2026-12-27.md`).
+> The caps now live in a durable D1 store and survive restarts —
+> check-and-increment is a single conditional statement per
+> counter, values unchanged (1 / 10 / 200, UTC day). Claims and
+> creations carry a fingerprint recorded in the store before
+> issuance; an identical resubmission is refused as a duplicate,
+> and the store's counters reconcile against the ledger trail by
+> a read-back script. An emergency issuance suspension flag sits
+> in the same store, flippable by an account-authenticated ops
+> script without a redeploy; while set, creation and claims
+> refuse and sheets still read. Signing-key recovery and
+> rotation are documented (`house-worker/ROTATION.md`) and were
+> rehearsed end-to-end on the testnet house, which rotated to a
+> new account with its history kept readable by previous-address
+> scanning; the mainnet key was not touched. The saved-claim
+> replay pair named in the open item above is now preserved as a
+> permanent regression fixture in the cartridge repo
+> (`tests/fixtures/saved-claim-replay-2026-12-26.json`); the
+> debug itself remains parked, unresolved, exactly as the
+> snapshot states. What did not change: the caps remain the
+> house's own discipline in the house's own store — no external
+> party enforces them — and the gate is a sequence of atomic
+> statements, not one transaction spanning the ledger
+> submission, so a crash mid-issuance can leave a claim
+> reserved-but-unissued (it fails toward not paying).
+
 ## Honest limits
 
 - **Trails are public.** Under v1.3 the records are plaintext on a
